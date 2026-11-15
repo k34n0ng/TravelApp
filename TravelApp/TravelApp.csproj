@@ -49,7 +49,9 @@
 		<TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
 		<AndroidManifestPlaceholders>
     GoogleMapsAndroidApiKey=$(GoogleMapsAndroidApiKey);
-    NaverMapsAndroidClientId=$(NaverMapsAndroidClientId)
+    NaverMapsAndroidClientId=$(NaverMapsAndroidClientId);
+    AMapAndroidApiKey=$(AMapAndroidApiKey);
+    AMapWebServiceApiKey=$(AMapWebServiceApiKey)
 </AndroidManifestPlaceholders>
 	</PropertyGroup>
 

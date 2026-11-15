@@ -15,6 +15,17 @@
             android:name="com.merbyte.travelapp.NAVER_MAPS_CLIENT_ID"
             android:value="${NaverMapsAndroidClientId}" />
 
+        <!-- AMap Android SDK key (prototype). Read by the AMap SDK once it is integrated. -->
+        <meta-data
+            android:name="com.amap.api.v2.apikey"
+            android:value="${AMapAndroidApiKey}" />
+
+        <!-- AMap Web Services key (PROTOTYPE ONLY). Extractable from the APK; must be replaced
+             by backend-mediated access before production. -->
+        <meta-data
+            android:name="com.merbyte.travelapp.AMAP_WEB_SERVICE_API_KEY"
+            android:value="${AMapWebServiceApiKey}" />
+
     </application>
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

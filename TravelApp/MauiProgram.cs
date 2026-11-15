@@ -45,6 +45,9 @@ namespace TravelApp
             builder.Services.AddSingleton<IGoogleApiCredentialProvider, GoogleApiCredentialProvider>();
             builder.Services.AddSingleton<IDestinationSearchService, GooglePlacesDestinationSearchService>();
 
+            // Register AMap Web Services credential (prototype; to be replaced by a backend)
+            builder.Services.AddSingleton<IAMapWebServiceCredentialProvider, AMapWebServiceCredentialProvider>();
+
             // Register ViewModels
 	    builder.Services.AddTransient<MapSearchDemoViewModel>();
             builder.Services.AddTransient<LiveMapSearchViewModel>();
