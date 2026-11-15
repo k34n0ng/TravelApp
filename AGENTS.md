@@ -204,9 +204,10 @@ The application is expected to support Google Maps, AMap, and Naver
 Maps.
 
 The complete map architecture has not yet been decided. Section 13.1
-records the map decisions approved in Step 13.7. This section
-describes the current implementation status and the guardrails that
-apply to all further map work.
+records the map decisions approved in Step 13.7, and section 13.2
+records the work implemented after it. This section describes the
+current implementation status and the guardrails that apply to all
+further map work.
 
 ### 7.1 Current Implementation Status
 
@@ -226,12 +227,20 @@ Implemented:
     `NaverMapView` only.
 -   Live destination search: Google Places Text Search, as recorded
     in section 13.1 (Android only).
+-   Offline WGS-84 / GCJ-02 coordinate conversion and GCJ-02 coverage
+    classification (section 13.2). `MapPlace.CoordinateSystem` records
+    the coordinate system of `MapPlace.Location`. The conversion
+    services are not registered in `MauiProgram.cs` and have no UI yet.
 
 Partially implemented:
 
 -   `GoogleMapProvider` and `NaverMapProvider` are the only registered
     `IMapProvider` implementations. Both return deterministic
     fixtures and do not call live provider APIs.
+-   AMap Overseas prototype credentials, Android only (section 13.2):
+    configured, but not yet consumed. No AMap SDK reads
+    `com.amap.api.v2.apikey`, and no service uses
+    `IAMapWebServiceCredentialProvider`.
 
 Present in the repository without an explicit architectural approval
 record:
@@ -251,6 +260,10 @@ Not implemented:
     `NaverMapViewHandler` source file exists but is not registered)
 -   live (non-fixture) NAVER or AMap search
 -   iOS live destination search
+-   coordinate-system handling in existing map flows: Google Places
+    results and the Google/NAVER map handlers neither set nor read
+    `MapPlace.CoordinateSystem`. Places results carry the default
+    `Wgs84`, which has not been verified for mainland China.
 
 Validation: Android only. iOS has not been built or validated.
 
@@ -284,6 +297,13 @@ already-approved design.
 -   Never commit real secrets to Git.
 -   Do not place real secrets in `.cs`, `.xaml`, `.csproj`, manifests,
     comments, or committed configuration files.
+-   Never place real API keys, passwords, signing credentials, or
+    keystores in tracked files or in documentation, including this file.
+-   Keys embedded in the app (manifest meta-data, Info.plist) can be
+    extracted from the installed package and are not secret. Restrict
+    them with the provider's application restrictions where these
+    exist. Where none exist (for example the AMap Web Services key),
+    treat the key as prototype-only (section 13.2).
 -   Do not expose upstream AI provider credentials in the TravelApp
     application.
 -   OmniRoute is part of the development/agent environment. Do not
@@ -291,7 +311,8 @@ already-approved design.
     explicit application feature requires it.
 -   The configuration and credential mechanism for Google Maps, AMap,
     Naver Maps, and future backend services is not yet finalized, except
-    for the Android live-search key reuse recorded in section 13.1.
+    for the Android live-search key reuse recorded in section 13.1 and
+    the Android AMap prototype credentials recorded in section 13.2.
 -   Do not invent a secrets/configuration mechanism without human
     approval.
 -   When implementing credentials, consider platform/provider
@@ -433,7 +454,8 @@ The following decisions are intentionally open and must not be assumed:
 -   HTTP/REST client strategy beyond the current per-service
     `HttpClient` (see section 13.1)
 -   secrets and configuration-loading mechanism, other than the Android
-    live-search key reuse in section 13.1
+    live-search key reuse in section 13.1 and the Android AMap prototype
+    credentials in section 13.2
 -   release logging strategy
 -   test framework and test project
 -   CI/CD pipeline
@@ -441,7 +463,8 @@ The following decisions are intentionally open and must not be assumed:
 -   localization strategy
 -   application-wide state-management architecture
 -   authentication architecture, if/when required
--   backend/API architecture, if/when required
+-   backend/API architecture, if/when required (AMap Web Services calls
+    must move behind a backend before production; see section 13.2)
 
 When one of these decisions becomes necessary, stop before implementing
 the irreversible part and present the options and recommendation to the
@@ -478,6 +501,90 @@ and do not settle the other open items above.
 -   Validation: the Step 13.7 Android build succeeded and all six
     Step 13.7 Android device acceptance tests passed. iOS was not built
     or tested for Step 13.7.
+
+### 13.2 Implemented After Step 13.7
+
+The following work was approved, implemented, and pushed to `main`
+(`49279d3`, `2393291`). It records the current implementation and does
+not settle the open items above.
+
+Coordinate conversion (`49279d3`):
+
+-   `CoordinateSystem` (`Wgs84`, `Gcj02`) identifies the coordinate
+    system of `MapPlace.Location`. `MapPlace.CoordinateSystem` defaults
+    to `Wgs84`; code that produces GCJ-02 coordinates must set `Gcj02`
+    explicitly. `MapPlace.WithLocation(...)` returns a shallow copy with
+    a new location and coordinate system.
+-   `ICoordinateConversionService` / `CoordinateConversionService`:
+    offline, synchronous, provider-agnostic conversion
+    (`ConvertWgs84ToGcj02`, `ConvertGcj02ToWgs84`), returning a
+    `CoordinateConversionResult`. The input place is never modified.
+-   Algorithm: WGS-84 to GCJ-02 uses the widely published
+    reconstruction of the GCJ-02 transformation (Krasovsky 1940
+    constants); GCJ-02 to WGS-84 inverts it by fixed-point iteration.
+    The official algorithm is unpublished. This implementation is not
+    certified or geodetically authoritative. `ResidualMetres` measures
+    numerical convergence only, not accuracy.
+-   `CoordinateConversionOptions.Default`: 0.1 m tolerance, at most 20
+    iterations.
+-   Results report a `CoordinateConversionStatus`: `Success`,
+    `InvalidCoordinate`, `CoordinateSystemMismatch`, `OutsideCoverage`,
+    `NearCoverageBoundary`, or `NotConverged`. These expected outcomes
+    are reported, not thrown. A null place, invalid options, and
+    cancellation throw.
+-   Coverage: `IGcj02CoverageRegion` / `RectangleGcj02CoverageRegion`
+    approximates mainland China with inclusion and exclusion rectangles
+    (Hong Kong, Macau, Taiwan, Penghu, Kinmen, and Matsu are excluded)
+    and classifies WGS-84 positions as `Covered`, `NearBoundary`, or
+    `Outside`. Positions near the boundary are not converted. Known
+    limitations: border edges are coarse; small offshore islands may be
+    misclassified (Pratas Island is classified `Covered`); Macau New
+    Urban Zone A is classified `NearBoundary`.
+-   China test dataset: `IChinaTestLocationDataset` /
+    `ChinaTestLocationDataset` lists 15 mainland-China attractions.
+    PLACEHOLDER DATA: only names and city are populated. Address,
+    GCJ-02 location, WGS-84 reference, and reference source are null,
+    and every entry is `PendingVerification`. The `AMap` provider value
+    records the intended association, not a verified coordinate source.
+-   Not yet done: DI registration in `MauiProgram.cs`, a conversion page
+    or Shell route, automated tests, and validation against independent
+    reference coordinates. No test project exists and no tests have been
+    run; test execution on the current development machine is blocked
+    by Windows Smart App Control. The code compiles in the Android build
+    but has not been executed on a device.
+
+AMap Overseas prototype credentials, Android only (`2393291`):
+
+-   `GoogleMaps.Local.props` (local, Git-ignored, never committed)
+    supplies `AMapAndroidApiKey` and `AMapWebServiceApiKey`.
+    `TravelApp.csproj` passes them to the Android manifest through
+    `AndroidManifestPlaceholders`.
+-   Android SDK credential: manifest meta-data
+    `com.amap.api.v2.apikey`, for the AMap Android SDK to read once it
+    is integrated. No code reads it, and no AMap SDK is present. The key
+    is restricted in the AMap console to the package name
+    `com.merbyte.travelapp` and the registered signing certificates.
+-   Web Services credential: manifest meta-data
+    `com.merbyte.travelapp.AMAP_WEB_SERVICE_API_KEY`, read through
+    `IAMapWebServiceCredentialProvider` (shared
+    `AMapWebServiceCredentialProvider` in `Services/`, Android part in
+    `Platforms/Android/Services/`), registered as a singleton in
+    `MauiProgram.cs`. A missing, empty, or unsubstituted value is
+    reported as not configured. The key is never logged or included in
+    exception messages. No service uses it yet.
+-   The two credentials are separate: different properties,
+    placeholders, and meta-data names. Never use one in place of the
+    other.
+-   PROTOTYPE ONLY. The Web Services key embedded in the APK can be
+    extracted and is not a secret, and AMap Web Services keys cannot be
+    restricted to this app. Production must move AMap Web Services calls
+    behind a backend service, preserving the existing map-provider and
+    service abstractions. Do not obfuscate the key as a substitute.
+-   Not implemented: iOS AMap credentials, the AMap SDK, AMap REST
+    endpoints, and backend services.
+-   Validation: the Android Debug build succeeded, and the generated
+    manifest contains both meta-data entries with substituted values.
+    Nothing has been run on a device. iOS was not built.
 
 ## 14. Current Baseline
 
