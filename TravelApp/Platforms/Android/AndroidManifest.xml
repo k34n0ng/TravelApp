@@ -26,6 +26,17 @@
             android:name="com.merbyte.travelapp.AMAP_WEB_SERVICE_API_KEY"
             android:value="${AMapWebServiceApiKey}" />
 
+        <!-- NAVER API HUB Local Search credentials (PROTOTYPE ONLY). Empty unless the build opts in
+             with MerbyteNaverApiHubPrototype=true; an APK built that way contains the Client
+             Secret and must never be distributed. Production must use a backend instead. -->
+        <meta-data
+            android:name="com.merbyte.travelapp.NAVER_API_HUB_CLIENT_ID"
+            android:value="${NaverApiHubClientId}" />
+
+        <meta-data
+            android:name="com.merbyte.travelapp.NAVER_API_HUB_CLIENT_SECRET"
+            android:value="${NaverApiHubClientSecret}" />
+
     </application>
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

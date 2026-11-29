@@ -1,0 +1,151 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0-android</TargetFramework>
+		<SupportedOSPlatformVersion>23.0</SupportedOSPlatformVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<RootNamespace>TravelApp.AMap.Android</RootNamespace>
+		<AndroidGenerateResourceDesigner>false</AndroidGenerateResourceDesigner>
+	</PropertyGroup>
+
+	<!--
+		AMap Overseas Android SDK (3D Map + Location + Search), as documented by the
+		AMap Overseas Platform (mapsplatform.opnavi.com, "Set Up in Android Studio"):
+		Maven Central, com.amap.api:3dmap-location-search. Pinned; never latest.integration.
+		Published as a plain JAR with no declared dependencies. The JAR embeds
+		lib/armeabi-v7a, lib/arm64-v8a native libraries and assets/** as Java resources.
+	-->
+	<PropertyGroup>
+		<AMapSdkMavenVersion>11.2.100_loc11.2.100_sea9.8.1</AMapSdkMavenVersion>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<AndroidMavenLibrary Include="com.amap.api:3dmap-location-search"
+			Version="$(AMapSdkMavenVersion)" />
+	</ItemGroup>
+
+	<!--
+		Deterministic AMap map native library packaging (Stage 14B).
+		The AMap JAR ships its native libraries as Java resources (lib/<abi>/*.so), not in an AAR jni/
+		folder, so .NET for Android never registers them as native libraries: they reached the APK
+		only when the packager happened to copy the JAR's Java resources, which was intermittent.
+		Here the single library needed for map rendering, ARM64 libAMapSDK_MAP, is extracted from the
+		pinned Maven JAR to obj\amap-native\arm64-v8a\. TravelApp.csproj declares that file as an
+		AndroidNativeLibrary, which is evaluated on every app build. (Embedding it in this binding's
+		.aar was tried first, but the app's incremental library-import cache did not pick it up.)
+		Deliberately not extracted: libapssdk.so (AMap location; not permitted under the map-only
+		restriction) and the armeabi-v7a copies (Release is android-arm64 only).
+		The JAR path is the .NET for Android Maven cache path observed for this artifact; the build
+		fails if it is missing rather than producing an APK without the AMap map library.
+	-->
+	<PropertyGroup>
+		<AMapMapNativeLibrary>libAMapSDK_MAP_v11_2_100.so</AMapMapNativeLibrary>
+		<_AMapSdkJar>$(LOCALAPPDATA)\dotnet-android\MavenCacheDirectory\central\com.amap.api\3dmap-location-search\$(AMapSdkMavenVersion)\3dmap-location-search-$(AMapSdkMavenVersion).jar</_AMapSdkJar>
+		<_AMapNativeDir>$(BaseIntermediateOutputPath)amap-native\</_AMapNativeDir>
+	</PropertyGroup>
+
+	<!-- Extracts one named entry from a zip/JAR archive. -->
+	<UsingTask TaskName="MerbyteExtractArchiveEntry" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<ArchivePath ParameterType="System.String" Required="true" />
+			<EntryName ParameterType="System.String" Required="true" />
+			<DestinationFile ParameterType="System.String" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<!-- ZipArchive is part of the default netstandard references; no extra reference needed. -->
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				using (var stream = System.IO.File.OpenRead(ArchivePath))
+				using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+				{
+					var entry = archive.GetEntry(EntryName);
+					if (entry == null)
+					{
+						Log.LogError("Entry '" + EntryName + "' was not found in " + ArchivePath + ".");
+					}
+					else
+					{
+						System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(DestinationFile));
+						using (var input = entry.Open())
+						using (var output = System.IO.File.Create(DestinationFile))
+						{
+							input.CopyTo(output);
+						}
+					}
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<!-- Extracts every entry under a path prefix (for example "assets/") from a zip/JAR archive. -->
+	<UsingTask TaskName="MerbyteExtractArchiveFolder" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<ArchivePath ParameterType="System.String" Required="true" />
+			<EntryPrefix ParameterType="System.String" Required="true" />
+			<DestinationDirectory ParameterType="System.String" Required="true" />
+		</ParameterGroup>
+		<Task>
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				var root = System.IO.Path.GetFullPath(DestinationDirectory);
+				var count = 0;
+				using (var stream = System.IO.File.OpenRead(ArchivePath))
+				using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read))
+				{
+					foreach (var entry in archive.Entries)
+					{
+						if (!entry.FullName.StartsWith(EntryPrefix, System.StringComparison.Ordinal) || entry.FullName.EndsWith("/"))
+						{
+							continue;
+						}
+
+						var relative = entry.FullName.Substring(EntryPrefix.Length).Replace('/', System.IO.Path.DirectorySeparatorChar);
+						var target = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, relative));
+						if (!target.StartsWith(root, System.StringComparison.OrdinalIgnoreCase))
+						{
+							Log.LogError("Refusing to extract '" + entry.FullName + "' outside " + root + ".");
+							continue;
+						}
+
+						System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
+						using (var input = entry.Open())
+						using (var output = System.IO.File.Create(target))
+						{
+							input.CopyTo(output);
+						}
+
+						count++;
+					}
+				}
+
+				if (count == 0)
+				{
+					Log.LogError("No entries under '" + EntryPrefix + "' were found in " + ArchivePath + ".");
+				}
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<!--
+		Also extracts the JAR's Android assets (assets/**, for example amap_resource1_0_0.png and
+		map_assets/), which the AMap map engine loads through AssetManager. Like the native libraries,
+		they are only Java resources in the JAR and were intermittently missing from the APK, which
+		leaves the AMap map black. TravelApp.csproj declares them as AndroidAsset items.
+	-->
+	<Target Name="MerbyteExtractAMapNativeLibraries"
+			BeforeTargets="BeforeBuild"
+			Inputs="$(_AMapSdkJar)"
+			Outputs="$(_AMapNativeDir)arm64-v8a\$(AMapMapNativeLibrary);$(_AMapNativeDir)assets.stamp">
+		<Error Condition="!Exists('$(_AMapSdkJar)')"
+			Text="AMap SDK JAR not found at $(_AMapSdkJar). Restore/build TravelApp.AMap.Android once so the AndroidMavenLibrary download completes, then build again." />
+		<MerbyteExtractArchiveEntry
+			ArchivePath="$(_AMapSdkJar)"
+			EntryName="lib/arm64-v8a/$(AMapMapNativeLibrary)"
+			DestinationFile="$(_AMapNativeDir)arm64-v8a\$(AMapMapNativeLibrary)" />
+		<MerbyteExtractArchiveFolder
+			ArchivePath="$(_AMapSdkJar)"
+			EntryPrefix="assets/"
+			DestinationDirectory="$(_AMapNativeDir)assets" />
+		<Touch Files="$(_AMapNativeDir)assets.stamp" AlwaysCreate="true" />
+	</Target>
+
+</Project>

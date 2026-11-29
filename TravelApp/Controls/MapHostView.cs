@@ -54,6 +54,8 @@ public class MapHostView : ContentView
             {
                 MapProviderType.Google => new GoogleMapView(),
                 MapProviderType.Naver => new NaverMapView(),
+                // Only requested when IAMapAvailability reports AMap as available (see LiveMapSearchViewModel).
+                MapProviderType.AMap => new AMapMapView(),
                 _ => throw new NotSupportedException(
                     $"Provider not supported by MapHostView: {place.Provider}")
             };
@@ -67,6 +69,11 @@ public class MapHostView : ContentView
             {
                 naverMap.InitialCenter = place.Location;
                 naverMap.SelectedPlace = place;
+            }
+            else if (mapControl is AMapMapView aMap)
+            {
+                aMap.InitialCenter = place.Location;
+                aMap.SelectedPlace = place;
             }
 
             Content = mapControl;

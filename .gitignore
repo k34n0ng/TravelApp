@@ -402,3 +402,7 @@ FodyWeavers.xsd
 
 # Local Google Maps API keys
 GoogleMaps.Local.props
+
+# Local Android Release signing configuration (keystore path, alias and
+# password environment-variable names only; never passwords)
+AndroidSigning.Local.props

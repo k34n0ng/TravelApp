@@ -2,6 +2,24 @@
 
 	<Import Project="..\GoogleMaps.Local.props" Condition="Exists('..\GoogleMaps.Local.props')" />
 
+	<!-- Android Release signing: local, Git-ignored, no passwords. Checked by MerbyteValidateReleaseSigning below. See AGENTS.md section 8.1. -->
+	<Import Project="..\AndroidSigning.Local.props" Condition="Exists('..\AndroidSigning.Local.props')" />
+
+	<!--
+		NAVER API HUB Local Search credentials (PROTOTYPE ONLY, Stage 16B). NaverApiHubClientId and
+		NaverApiHubClientSecret come from GoogleMaps.Local.props but are embedded in the Android manifest
+		(AndroidManifestPlaceholders below) ONLY when the build explicitly opts in with
+		-p:MerbyteNaverApiHubPrototype=true. By default the placeholders are empty, the APK contains no
+		NAVER API HUB credentials, and South Korea searches use the Google Places fallback. An opted-in APK
+		contains the Client Secret: local testing on the owner's own device only; never distribute, upload
+		or share it. Production must use a backend. Defined before AndroidManifestPlaceholders because
+		MSBuild evaluates properties in order.
+	-->
+	<PropertyGroup Condition="'$(MerbyteNaverApiHubPrototype)' == 'true'">
+		<_MerbyteNaverApiHubClientId>$(NaverApiHubClientId)</_MerbyteNaverApiHubClientId>
+		<_MerbyteNaverApiHubClientSecret>$(NaverApiHubClientSecret)</_MerbyteNaverApiHubClientSecret>
+	</PropertyGroup>
+
 	<PropertyGroup>
 		<TargetFrameworks>net10.0-android</TargetFrameworks>
 		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
@@ -51,9 +69,21 @@
     GoogleMapsAndroidApiKey=$(GoogleMapsAndroidApiKey);
     NaverMapsAndroidClientId=$(NaverMapsAndroidClientId);
     AMapAndroidApiKey=$(AMapAndroidApiKey);
-    AMapWebServiceApiKey=$(AMapWebServiceApiKey)
+    AMapWebServiceApiKey=$(AMapWebServiceApiKey);
+    NaverApiHubClientId=$(_MerbyteNaverApiHubClientId);
+    NaverApiHubClientSecret=$(_MerbyteNaverApiHubClientSecret)
 </AndroidManifestPlaceholders>
 	</PropertyGroup>
+
+	<Target Name="MerbyteWarnNaverApiHubPrototype"
+			BeforeTargets="BeforeBuild"
+			Condition="'$(MerbyteNaverApiHubPrototype)' == 'true' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(DesignTimeBuild)' != 'true'">
+		<Error Code="MERBYTENAVER001"
+			Condition="'$(NaverApiHubClientId)' == '' or '$(NaverApiHubClientSecret)' == ''"
+			Text="MerbyteNaverApiHubPrototype=true, but NaverApiHubClientId or NaverApiHubClientSecret is not set in GoogleMaps.Local.props." />
+		<Warning Code="MERBYTENAVER002"
+			Text="PROTOTYPE BUILD: this APK contains the NAVER API HUB Client Secret. Install only on the owner's own test device; never distribute, upload or share it." />
+	</Target>
 
 	<ItemGroup>
 		<!-- App Icon -->
@@ -80,7 +110,60 @@
 
 <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-android'">
     <ProjectReference Include="..\TravelApp.NaverMaps.Android\TravelApp.NaverMaps.Android.csproj" />
+    <ProjectReference Include="..\TravelApp.AMap.Android\TravelApp.AMap.Android.csproj" />
 </ItemGroup>
+
+	<!--
+		Android Release (founder demo): ARM64 only, because the AMap SDK ships ARM native libraries only,
+		and APK only, because AAB packaging of the AMap binding is not supported yet.
+		Debug keeps the default ABIs so Google Maps and NAVER Maps still run on the x86_64 emulator
+		(AMap is then disabled at runtime by IAMapAvailability).
+	-->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+		<AndroidPackageFormats>apk</AndroidPackageFormats>
+	</PropertyGroup>
+
+	<!--
+		AMap packaging (Stage 14B). The AMap JAR carries its native libraries only as Java resources,
+		which .NET for Android does not treat as native libraries, so their presence in the APK was
+		intermittent. The ARM64 AMap map library, extracted from the pinned JAR by
+		TravelApp.AMap.Android (obj\amap-native\arm64-v8a\), is declared here as an
+		AndroidNativeLibrary (ABI from its folder name) so it is packaged on every Release build.
+		The JAR's other Java-resource copies are excluded: armeabi-v7a (Release is android-arm64 only)
+		and libapssdk.so (AMap location, not permitted under the map-only restriction).
+	-->
+	<PropertyGroup>
+		<_MerbyteAMapMapNativeLibrary>$(MSBuildThisFileDirectory)..\TravelApp.AMap.Android\obj\amap-native\arm64-v8a\libAMapSDK_MAP_v11_2_100.so</_MerbyteAMapMapNativeLibrary>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<AndroidNativeLibrary Include="$(_MerbyteAMapMapNativeLibrary)" />
+		<AndroidPackagingOptionsExclude Include="$([MSBuild]::Escape('lib/armeabi-v7a/*.so'))" />
+		<AndroidPackagingOptionsExclude Include="$([MSBuild]::Escape('lib/arm64-v8a/libapssdk.so'))" />
+	</ItemGroup>
+
+	<!--
+		Release Android: fail if the AMap map library was not extracted by the binding project, and
+		declare the AMap SDK's Android assets (extracted from the same JAR) as AndroidAsset items with
+		their paths under assets/ preserved. Added here, after project references are built, because the
+		files do not exist when this project is first evaluated.
+	-->
+	<Target Name="MerbyteCheckAMapNativeLibrary"
+			AfterTargets="ResolveProjectReferences"
+			Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(DesignTimeBuild)' != 'true'">
+		<PropertyGroup>
+			<_MerbyteAMapAssetsDir>$(MSBuildThisFileDirectory)..\TravelApp.AMap.Android\obj\amap-native\assets\</_MerbyteAMapAssetsDir>
+		</PropertyGroup>
+		<Error Code="MERBYTEAMAP001" Condition="!Exists('$(_MerbyteAMapMapNativeLibrary)')"
+			Text="AMap map native library not found: $(_MerbyteAMapMapNativeLibrary). TravelApp.AMap.Android must extract it from the AMap SDK JAR (MerbyteExtractAMapNativeLibraries)." />
+		<ItemGroup>
+			<_MerbyteAMapAssetFile Include="$(_MerbyteAMapAssetsDir)**\*" />
+			<AndroidAsset Include="@(_MerbyteAMapAssetFile)"
+				LogicalName="%(_MerbyteAMapAssetFile.RecursiveDir)%(_MerbyteAMapAssetFile.Filename)%(_MerbyteAMapAssetFile.Extension)" />
+		</ItemGroup>
+		<Error Code="MERBYTEAMAP002" Condition="'@(_MerbyteAMapAssetFile)' == ''"
+			Text="AMap SDK assets not found under $(_MerbyteAMapAssetsDir). TravelApp.AMap.Android must extract them from the AMap SDK JAR (MerbyteExtractAMapNativeLibraries)." />
+	</Target>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0-ios'">
 		<PackageReference Include="AdamE.Google.iOS.Maps" Version="9.2.0.8" />
@@ -106,5 +189,68 @@
 	  <Folder Include="Views\" />
 	  <Folder Include="ViewModels\" />
 	</ItemGroup>
+
+	<!--
+		Android Release signing guard (fail closed). See AGENTS.md section 8.1.
+		Release Android builds must be signed with the Merbyte release key configured in the Git-ignored
+		AndroidSigning.Local.props. Without this guard, a missing configuration silently falls back to the
+		Android debug key (AndroidKeyStore defaults to false). Debug, iOS, Mac Catalyst, Windows and
+		design-time builds are not affected.
+		The expected values below are non-secret identifiers. Passwords are never read into MSBuild properties.
+	-->
+	<PropertyGroup>
+		<MerbyteReleaseKeyStore>$(USERPROFILE)\MerbyteKeys\TravelApp.keystore</MerbyteReleaseKeyStore>
+		<MerbyteReleaseKeyAlias>travelapp</MerbyteReleaseKeyAlias>
+		<MerbyteReleaseStorePassEnvironmentVariable>MERBYTE_ANDROID_STORE_PASS</MerbyteReleaseStorePassEnvironmentVariable>
+		<MerbyteReleaseKeyPassEnvironmentVariable>MERBYTE_ANDROID_KEY_PASS</MerbyteReleaseKeyPassEnvironmentVariable>
+	</PropertyGroup>
+
+	<!-- Reports which named environment variables are unset or empty. Never reads values into MSBuild or logs them. -->
+	<UsingTask TaskName="MerbyteFindMissingEnvironmentVariables" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+		<ParameterGroup>
+			<Names ParameterType="System.String[]" Required="true" />
+			<Missing ParameterType="System.String" Output="true" />
+		</ParameterGroup>
+		<Task>
+			<Code Type="Fragment" Language="cs"><![CDATA[
+				var missing = new System.Collections.Generic.List<string>();
+				foreach (var name in Names)
+				{
+					if (string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable(name)))
+					{
+						missing.Add(name);
+					}
+				}
+				Missing = string.Join(", ", missing);
+			]]></Code>
+		</Task>
+	</UsingTask>
+
+	<Target Name="MerbyteValidateReleaseSigning"
+			BeforeTargets="BeforeBuild;SignAndroidPackage"
+			Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android' and '$(DesignTimeBuild)' != 'true'">
+		<PropertyGroup>
+			<_MerbyteSigningHelp>Configure AndroidSigning.Local.props and the signing environment variables as described in AGENTS.md section 8.1.</_MerbyteSigningHelp>
+			<_MerbyteConfiguredKeyStore Condition="'$(AndroidSigningKeyStore)' != ''">$([System.IO.Path]::GetFullPath('$(AndroidSigningKeyStore)'))</_MerbyteConfiguredKeyStore>
+			<_MerbyteExpectedKeyStore>$([System.IO.Path]::GetFullPath('$(MerbyteReleaseKeyStore)'))</_MerbyteExpectedKeyStore>
+		</PropertyGroup>
+
+		<Error Code="MERBYTESIGN001" Condition="'$(AndroidKeyStore)' != 'true'" Text="Android Release signing is not configured: AndroidKeyStore is not enabled, so the build would fall back to the Android debug key. $(_MerbyteSigningHelp)" />
+		<Error Code="MERBYTESIGN002" Condition="'$(AndroidSigningKeyStore)' == ''" Text="Android Release signing is not configured: AndroidSigningKeyStore is empty. $(_MerbyteSigningHelp)" />
+		<Error Code="MERBYTESIGN003" Condition="!Exists('$(_MerbyteConfiguredKeyStore)')" Text="Android Release keystore not found: $(_MerbyteConfiguredKeyStore). $(_MerbyteSigningHelp)" />
+		<Error Code="MERBYTESIGN004" Condition="'$(_MerbyteConfiguredKeyStore)' != '$(_MerbyteExpectedKeyStore)'" Text="Android Release keystore is not the approved Merbyte release keystore. Configured: $(_MerbyteConfiguredKeyStore). Expected: $(_MerbyteExpectedKeyStore)." />
+		<Error Code="MERBYTESIGN005" Condition="'$(AndroidSigningKeyAlias)' == ''" Text="Android Release signing is not configured: AndroidSigningKeyAlias is empty. $(_MerbyteSigningHelp)" />
+		<Error Code="MERBYTESIGN006" Condition="'$(AndroidSigningKeyAlias)' != '$(MerbyteReleaseKeyAlias)'" Text="Android Release key alias is not the approved alias '$(MerbyteReleaseKeyAlias)'. Configured: '$(AndroidSigningKeyAlias)'." />
+		<Error Code="MERBYTESIGN007" Condition="'$(AndroidSigningStorePass)' != 'env:$(MerbyteReleaseStorePassEnvironmentVariable)'" Text="AndroidSigningStorePass must be exactly 'env:$(MerbyteReleaseStorePassEnvironmentVariable)'. Literal passwords are not permitted. The configured value is not shown." />
+		<Error Code="MERBYTESIGN008" Condition="'$(AndroidSigningKeyPass)' != 'env:$(MerbyteReleaseKeyPassEnvironmentVariable)'" Text="AndroidSigningKeyPass must be exactly 'env:$(MerbyteReleaseKeyPassEnvironmentVariable)'. Literal passwords are not permitted. The configured value is not shown." />
+		<Error Code="MERBYTESIGN009" Condition="$(AndroidPackageFormats.Contains('aab')) or '$(AndroidPackageFormat)' == 'aab'" Text="Android Release signing uses env: password indirection, which .NET for Android does not support for AAB packaging. Android Release must produce APK only (AndroidPackageFormats=apk)." />
+
+		<MerbyteFindMissingEnvironmentVariables Names="$(MerbyteReleaseStorePassEnvironmentVariable);$(MerbyteReleaseKeyPassEnvironmentVariable)">
+			<Output TaskParameter="Missing" PropertyName="_MerbyteMissingSigningVariables" />
+		</MerbyteFindMissingEnvironmentVariables>
+		<Error Code="MERBYTESIGN010" Condition="'$(_MerbyteMissingSigningVariables)' != ''" Text="Android Release signing password environment variable(s) not set: $(_MerbyteMissingSigningVariables). Set them for your user account and restart Visual Studio or the terminal. Values are never logged." />
+
+		<Message Importance="high" Text="Android Release signing configured: keystore $(_MerbyteConfiguredKeyStore), alias '$(AndroidSigningKeyAlias)', passwords from environment variables." />
+	</Target>
 
 </Project>

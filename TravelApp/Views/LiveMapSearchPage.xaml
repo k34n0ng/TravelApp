@@ -17,71 +17,83 @@
         <Style TargetType="controls:NaverMapView">
             <Setter Property="InitialZoom" Value="15" />
         </Style>
+        <Style TargetType="controls:AMapMapView">
+            <Setter Property="InitialZoom" Value="17" />
+        </Style>
     </ContentPage.Resources>
 
-    <Grid Padding="20" RowSpacing="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+    <!--
+        Layout (Stage 16B.3): only rows 0 and 2 are Auto, and both have content of constant height
+        (search bar; single-line provider buttons). All variable content (activity, status and
+        fallback messages, result details, the result list) lives in row 1, a star-sized region with
+        its own scrolling, so it can never push the provider buttons (row 2) or the map (row 3) down.
+        Rows 1 and 3 share the remaining height in a fixed proportion.
+    -->
+    <Grid Padding="20" RowSpacing="8" RowDefinitions="Auto,4*,Auto,5*">
 
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <Entry
                 Grid.Column="0"
                 Placeholder="Search a destination"
                 Text="{Binding Query}"
                 ReturnCommand="{Binding SearchCommand}" />
-            <Button
+            <!-- Fixed slot: the indicator only spins while busy and never changes the layout. -->
+            <ActivityIndicator
                 Grid.Column="1"
+                IsRunning="{Binding IsBusy}"
+                HeightRequest="20"
+                WidthRequest="20"
+                VerticalOptions="Center" />
+            <Button
+                Grid.Column="2"
                 Text="Search"
                 Command="{Binding SearchCommand}" />
         </Grid>
 
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="8">
-            <ActivityIndicator
-                Grid.Column="0"
-                IsRunning="{Binding IsBusy}"
-                IsVisible="{Binding IsBusy}"
-                HeightRequest="20"
-                WidthRequest="20" />
-            <Label
-                Grid.Column="1"
-                Text="{Binding Status}"
-                VerticalOptions="Center" />
+        <!-- Dynamic content region: messages (scrollable) above the result list (scrollable). -->
+        <Grid Grid.Row="1" RowDefinitions="*,*" RowSpacing="4">
+
+            <ScrollView Grid.Row="0">
+                <VerticalStackLayout Spacing="2">
+                    <Label Text="{Binding Status}" />
+                    <Label Text="{Binding CountryText}" />
+                    <Label Text="{Binding SourceText}" />
+                    <Label Text="{Binding ProviderText}" />
+                    <Label Text="{Binding RendererText}" />
+                </VerticalStackLayout>
+            </ScrollView>
+
+            <CollectionView
+                Grid.Row="1"
+                ItemsSource="{Binding Results}"
+                SelectionMode="Single"
+                SelectedItem="{Binding SelectedResult, Mode=TwoWay}">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:MapPlace">
+                        <VerticalStackLayout Padding="0,4">
+                            <Label Text="{Binding Name}" FontAttributes="Bold" />
+                            <Label Text="{Binding Address}" FontSize="12" />
+                        </VerticalStackLayout>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
         </Grid>
 
-        <VerticalStackLayout Grid.Row="2" Spacing="2">
-            <Label Text="{Binding CountryText}" />
-            <Label Text="{Binding ProviderText}" />
-            <Label Text="{Binding RendererText}" />
-        </VerticalStackLayout>
-
-        <CollectionView
-            Grid.Row="3"
-            MaximumHeightRequest="150"
-            ItemsSource="{Binding Results}"
-            SelectionMode="Single"
-            SelectedItem="{Binding SelectedResult, Mode=TwoWay}">
-            <CollectionView.ItemTemplate>
-                <DataTemplate x:DataType="models:MapPlace">
-                    <VerticalStackLayout Padding="0,4">
-                        <Label Text="{Binding Name}" FontAttributes="Bold" />
-                        <Label Text="{Binding Address}" FontSize="12" />
-                    </VerticalStackLayout>
-                </DataTemplate>
-            </CollectionView.ItemTemplate>
-        </CollectionView>
-
-        <HorizontalStackLayout Grid.Row="4" Spacing="8">
+        <HorizontalStackLayout Grid.Row="2" Spacing="8">
             <Button Text="Google" Command="{Binding ShowGoogleCommand}" />
             <Button Text="NAVER" Command="{Binding ShowNaverCommand}" />
+            <Button Text="AMap" Command="{Binding ShowAMapCommand}" />
         </HorizontalStackLayout>
 
         <!-- Fallback Google map: shown on open and on no results/errors (no pin), and for unsupported providers (destination pinned). -->
         <controls:GoogleMapView
-            Grid.Row="5"
+            Grid.Row="3"
             InitialCenter="{Binding FallbackCenter}"
             SelectedPlace="{Binding FallbackPlace}"
             IsVisible="{Binding ShowFallbackMap}" />
 
         <controls:MapHostView
-            Grid.Row="5"
+            Grid.Row="3"
             Place="{Binding DisplayPlace}"
             IsVisible="{Binding HasRenderedPlace}" />
 

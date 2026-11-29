@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="TravelApp.AMap.Android/TravelApp.AMap.Android.csproj" />
   <Project Path="TravelApp.NaverMaps.Android/TravelApp.NaverMaps.Android.csproj" />
   <Project Path="TravelApp/TravelApp.csproj">
     <Deploy Solution="Debug|*" />

@@ -11,6 +11,15 @@ namespace TravelApp.Models
         public string? Category { get; set; }
         public GeoCoordinate? Location { get; set; }
         public MapProviderType Provider { get; set; }
+
+        /// <summary>
+        /// The provider whose search actually produced this place (for example Google Places, AMap
+        /// POI search or NAVER search). Independent of <see cref="Provider"/>, which can be changed
+        /// to the map provider that displays the place. Null when the source is not recorded
+        /// (fixtures and test data).
+        /// </summary>
+        public MapProviderType? SearchSource { get; set; }
+
         public string? ProviderPlaceId { get; set; }
         public string? MapDeepLink { get; set; }
 
