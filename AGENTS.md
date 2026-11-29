@@ -31,6 +31,10 @@ TravelApp/                 # repository root
 ├── AGENTS.md
 ├── TravelApp.slnx
 ├── .gitignore
+├── docs/                  # architecture record and project tracker
+├── scripts/               # non-secret validation scripts
+├── TravelApp.AMap.Android/      # AMap Android binding (map rendering only)
+├── TravelApp.NaverMaps.Android/ # NAVER Maps Android binding
 └── TravelApp/             # MAUI project
     ├── TravelApp.csproj
     ├── MauiProgram.cs
@@ -203,44 +207,60 @@ Platform-specific code belongs under `Platforms/Android/`,
 The application is expected to support Google Maps, AMap, and Naver
 Maps.
 
-The complete map architecture has not yet been decided. Section 13.1
-records the map decisions approved in Step 13.7, and section 13.2
-records the work implemented after it. This section describes the
-current implementation status and the guardrails that apply to all
-further map work.
+Sections 7.3 and 7.4 record the approved provider routing, fallback and
+AMap usage decisions (Stages 13–16B). The wider map architecture beyond
+those decisions (section 13) is still open. Section 13.1 records the
+Step 13.7 decisions and section 13.2 the work implemented after it. This
+section describes the current implementation status and the guardrails
+that apply to all further map work. Detailed design, packaging and
+validation evidence: `docs/map-provider-architecture.md`. Stage status:
+`docs/project-tracker.md`.
 
 ### 7.1 Current Implementation Status
 
 Existing code documents current state only. It is not, by itself,
-approval of the wider map design.
+approval of the wider map design. Much of the map work below is
+uncommitted in the working tree (see `docs/project-tracker.md`).
 
-Implemented:
+Implemented (Android):
 
--   Provider abstraction: `IMapProvider`, `IMapProviderRegistry`,
-    `IMapProviderResolver`, and the provider-agnostic models
-    `MapPlace`, `GeoCoordinate`, `MapSearchRequest`, and
-    `MapProviderType` (`Google`, `AMap`, `Naver`). The final shape of
-    this abstraction is not yet approved (see section 13).
--   Provider selection: `MapProviderResolver` applies the country
-    policy recorded in section 13.1.
--   Rendering: `MapHostView` renders `GoogleMapView` and
-    `NaverMapView` only.
--   Live destination search: Google Places Text Search, as recorded
-    in section 13.1 (Android only).
--   Offline WGS-84 / GCJ-02 coordinate conversion and GCJ-02 coverage
-    classification (section 13.2). `MapPlace.CoordinateSystem` records
-    the coordinate system of `MapPlace.Location`. The conversion
-    services are not registered in `MauiProgram.cs` and have no UI yet.
+-   Provider-agnostic models: `MapPlace` (with `CoordinateSystem` and
+    `SearchSource`), `GeoCoordinate`, `MapSearchRequest`,
+    `MapProviderType` (`Google`, `AMap`, `Naver`).
+-   Live destination search (`IDestinationSearchService` =
+    `RoutedDestinationSearchService`): Google Places API (New) Text
+    Search discovery, then country routing (section 7.3).
+-   South Korea local search: `NaverPlaceSearchService` calls NAVER API
+    HUB Search Local (section 7.3, rule 8). PROTOTYPE: it works only in
+    Android builds that opt in with `MerbyteNaverApiHubPrototype=true`
+    (section 8.2); other builds report "not configured" and use the
+    Google Places fallback.
+-   Live Map Search page layout (Stage 16B.3): only the search bar and
+    the provider-button row are content-sized; status messages and the
+    result list share one star-sized region with their own scrolling, so
+    the provider buttons and the map keep a fixed position.
+-   Map rendering: `MapHostView` creates `GoogleMapView`,
+    `NaverMapView` or `AMapMapView`. Android handlers exist for all
+    three; AMap rendering is map-only (section 7.4).
+-   Offline WGS-84 / GCJ-02 conversion and coverage classification
+    (section 13.2), registered in `MauiProgram.cs` and used for display
+    preparation only (section 7.3).
+-   AMap Android binding `TravelApp.AMap.Android`
+    (`com.amap.api:3dmap-location-search` `11.2.100_loc11.2.100_sea9.8.1`,
+    pinned) with deterministic Release packaging of the ARM64 map
+    library and its assets (section 7.4).
 
-Partially implemented:
+Present but not operational or not production:
 
--   `GoogleMapProvider` and `NaverMapProvider` are the only registered
-    `IMapProvider` implementations. Both return deterministic
-    fixtures and do not call live provider APIs.
--   AMap Overseas prototype credentials, Android only (section 13.2):
-    configured, but not yet consumed. No AMap SDK reads
-    `com.amap.api.v2.apikey`, and no service uses
-    `IAMapWebServiceCredentialProvider`.
+-   `AMapDestinationSearchService` (AMap POI search): preserved but
+    dormant; blocked by `AMapCapabilities` (section 7.4).
+-   `GoogleMapProvider` / `NaverMapProvider` (`IMapProvider`): fixtures
+    used only by the Home page and the temporary demo/test pages. No
+    AMap `IMapProvider` is registered, so `IMapProviderResolver.Resolve("CN")`
+    still throws; live search does not use `IMapProvider`.
+-   iOS: no live search credential source (Google or NAVER API HUB), no
+    AMap, and an iOS `NaverMapViewHandler` that references a NAVER iOS
+    SDK not present in any project. iOS has not been built.
 
 Present in the repository without an explicit architectural approval
 record:
@@ -251,21 +271,13 @@ record:
     `TravelApp.NaverMaps.Android` binding project
     (`com.naver.maps:map-sdk` 3.24.0 via `AndroidMavenLibrary`).
 
-Not implemented:
-
--   any AMap SDK, binding, `IMapProvider`, or map rendering. Because
-    no AMap `IMapProvider` is registered,
-    `IMapProviderResolver.Resolve("CN")` currently throws.
--   NAVER iOS SDK/binding and NAVER iOS rendering (an iOS
-    `NaverMapViewHandler` source file exists but is not registered)
--   live (non-fixture) NAVER or AMap search
--   iOS live destination search
--   coordinate-system handling in existing map flows: Google Places
-    results and the Google/NAVER map handlers neither set nor read
-    `MapPlace.CoordinateSystem`. Places results carry the default
-    `Wgs84`, which has not been verified for mainland China.
-
-Validation: Android only. iOS has not been built or validated.
+Validation: Android only; iOS has not been built or validated. AMap
+rendering was validated natively on a physical ARM64 device (Samsung
+Galaxy S22 Ultra, Stage 15) and earlier under ARM translation on an
+x86_64 emulator. NAVER API HUB search results on NAVER Maps were
+validated on the S22 (Stage 16B) and on the emulator (Stage 16B.3);
+there is no captured HTTP-level trace of the app's NAVER requests.
+Status and evidence per stage: `docs/project-tracker.md`.
 
 ### 7.2 Guardrails
 
@@ -290,6 +302,124 @@ Validation: Android only. iOS has not been built or validated.
 Do not treat an example interface name such as `IMapService` as an
 already-approved design.
 
+The AMap binding version, its extraction and packaging targets, the
+`AMapCapabilities` settings, the NAVER API HUB endpoint and credential
+wiring, and the `MerbyteNaverApiHubPrototype` opt-in fall under these
+guardrails: do not change them without approval.
+
+### 7.3 Provider Routing and Fallback Policy (Approved)
+
+Map provider by destination country:
+
+| Destination | Discovery | Displayed results (current) | Map provider |
+|---|---|---|---|
+| South Korea (`KR`) | Google Places | NAVER API HUB Search Local; Google Places fallback | NAVER Maps for NAVER results; Google Maps for the fallback |
+| Mainland China (`CN`) | Google Places | Google Places (AMap search disabled, section 7.4) | Google Maps; AMap map on request (approximate converted pin) |
+| All other countries | Google Places | Google Places | Google Maps |
+
+Rules:
+
+1.  Google Places (API (New) Text Search) always performs the initial
+    discovery for every Live Map Search. No local provider runs before
+    discovery has succeeded. Never send the query directly to a local
+    provider without Google discovery.
+2.  The destination country comes only from the structured `country`
+    address component of a successful Google Places result (ISO 3166-1
+    alpha-2). Never guess or infer it from text. A top result without a
+    country gets no local search.
+3.  A Google failure (including HTTP 403), authentication error or zero
+    results is reported as such and never interpreted as mainland
+    China. No local provider is called.
+4.  South Korea: NAVER API HUB Search Local runs automatically (with the
+    user's original query) when Google identifies `KR`, and supplies the
+    displayed places, shown on NAVER Maps. If NAVER is not configured,
+    fails (authentication, HTTP error, quota, timeout, malformed JSON),
+    returns no result, returns no usable coordinates, or returns nothing
+    within the relevance radius (rule 8), keep the Google Places result,
+    display it on Google Maps, label its source as Google Places and
+    state that it is a Google Places fallback. Never label Google data
+    as a NAVER result, and never use AMap for South Korea.
+5.  Mainland China: attempt AMap search only after Google has
+    identified a `CN` result, and only if AMap search is permitted
+    (section 7.4; currently it is not). If AMap search is unavailable,
+    disabled, declined, fails or returns no result, keep the Google
+    Places result, display it on Google Maps, label its source as
+    Google Places and state that it is a Google Places fallback. Never
+    label Google data as an AMap result.
+6.  Search source and map provider are separate. `MapPlace.SearchSource`
+    records which provider's search produced the data and is never
+    changed; the map provider is chosen per result (a local map only
+    for that provider's own results). The UI must show both and must
+    not imply that a provider performed a search it did not perform.
+7.  Results from several countries: local search follows the top
+    result's country and the countries are reported. There is no
+    selection UX yet.
+8.  NAVER API HUB Search Local (implemented Stage 16B, PROTOTYPE):
+    `GET https://naverapihub.apigw.ntruss.com/search/v1/local` with
+    `query`, `display` (1–5; the app uses 5), `start=1`, `sort=random`,
+    `format=json`, and the headers `X-NCP-APIGW-API-KEY-ID` (Client ID)
+    and `X-NCP-APIGW-API-KEY` (Client Secret) of an NCP API HUB
+    application. These credentials are separate from the NAVER Maps SDK
+    client ID. Titles are stripped of HTML markup; the road address is
+    preferred, with the lot-number address as fallback. NAVER returns no
+    place ID, rating or telephone; none is fabricated. Relevance: NAVER
+    results are kept only within 3 km of Google's top result and are
+    ordered by distance (the Google result is context only; its data is
+    never copied into a NAVER result). After an HTTP 401 the service is
+    not called again in that app session. The Client Secret is embedded
+    in the app only in opt-in builds (section 8.2); production must move
+    this request behind a backend, which has not been designed or
+    approved.
+9.  Coordinates: do not assume an unverified provider coordinate format
+    or datum. Google results are WGS-84. NAVER Search Local `mapx` is
+    longitude and `mapy` is latitude, each a string of digits equal to
+    WGS-84 degrees × 10^7 (documented as WGS-84; the scale was verified
+    against independent landmark coordinates and NAVER map labels);
+    values in any other form, or outside South Korea, are rejected.
+    NAVER results are never converted (no GCJ-02). AMap results are
+    tagged GCJ-02 (unverified for overseas output). Convert only for
+    display, only with the existing conversion service, never modify
+    the source result, and label any converted pin as approximate
+    (currently: a Google China result shown on the AMap map). Do not
+    change the conversion algorithm.
+
+### 7.4 AMap Map-Rendering-Only Restriction (Standing Instruction)
+
+Until the user explicitly confirms that AMap's sales team has replied
+and authorises additional capabilities, AMap is used for map display
+only.
+
+Allowed: AMap SDK initialisation needed for display (including the
+privacy-compliance calls), map view creation and lifecycle, tiles,
+roads and labels, camera position and zoom, and pins with appropriately
+prepared coordinates.
+
+Not allowed: AMap POI search, geocoding or reverse geocoding, routing or
+navigation, location services, AMap Web Services, and any other AMap
+service beyond map rendering.
+
+-   The restriction is enforced in the invocation path, not only in the
+    UI: `AMapCapabilities.PoiSearchEnabled` is `false`, and both
+    `RoutedDestinationSearchService` and
+    `AMapDestinationSearchService.SearchAsync` refuse before any
+    consent prompt or SDK call.
+-   Keep the dormant AMap POI search implementation. Do not delete it,
+    and do not reactivate or test it without the user's explicit
+    authorisation.
+-   The AMap privacy consent flow must not be bypassed. (Observed in
+    Stage 15: the AMap map native library is loaded into the process at
+    app start-up, before consent, alongside the NAVER library; AMap's
+    own SDK activity starts only after consent. Not yet investigated.)
+-   Do not alter this restriction without the user's explicit approval.
+-   Release packaging: the AMap JAR ships its native libraries and
+    assets only as Java resources, which .NET for Android does not
+    package reliably. `TravelApp.AMap.Android` extracts the ARM64 map
+    library and the 213 SDK assets from the pinned JAR, and
+    `TravelApp.csproj` declares them (`AndroidNativeLibrary`,
+    `AndroidAsset`), excludes `libapssdk.so` and armeabi-v7a, and fails
+    the Release build (`MERBYTEAMAP001`/`002`) if they are missing.
+    Details and limitations: `docs/map-provider-architecture.md`.
+
 ## 8. Security, API Keys, and Configuration
 
 -   Never hard-code API keys, access tokens, passwords, connection
@@ -311,8 +441,9 @@ already-approved design.
     explicit application feature requires it.
 -   The configuration and credential mechanism for Google Maps, AMap,
     Naver Maps, and future backend services is not yet finalized, except
-    for the Android live-search key reuse recorded in section 13.1 and
-    the Android AMap prototype credentials recorded in section 13.2.
+    for the Android live-search key reuse recorded in section 13.1, the
+    Android AMap prototype credentials recorded in section 13.2 and the
+    NAVER API HUB prototype credentials recorded in section 8.2.
 -   Do not invent a secrets/configuration mechanism without human
     approval.
 -   When implementing credentials, consider platform/provider
@@ -321,6 +452,131 @@ already-approved design.
 -   If a feature requires a new credential, explain where it must live,
     how it is protected, and what restrictions should be applied before
     implementation.
+
+### 8.1 Android Release Signing (Approved)
+
+Debug and Release use separate signing identities. Certificate
+fingerprints are public identifiers, not secrets.
+
+-   Debug: the default Android debug keystore. Certificate
+    `CN=Android Debug, O=Android, C=US`, SHA-1
+    `73:9B:E6:21:B4:66:28:67:19:82:6D:6F:1B:ED:C9:0B:33:AF:18:A1`,
+    SHA-256
+    `0deaccf34b6170404a70a3f502cb308ae64e2a6a5d53b091f381abd322085b46`.
+-   Release: the Merbyte release certificate, alias `travelapp`, in the
+    PKCS12 keystore `%USERPROFILE%\MerbyteKeys\TravelApp.keystore`
+    (outside the repository). Certificate
+    `CN=Merbyte TravelApp, OU=Development, O=Merbyte, L=Singapore,
+    ST=Singapore, C=SG`, SHA-1
+    `CE:04:DE:56:C0:91:61:4A:5F:C5:1D:83:03:D4:35:76:80:62:41:AD`,
+    SHA-256
+    `5E:DB:1E:05:05:1F:F4:2E:9E:DF:6C:E6:C2:80:AE:46:A4:6D:7B:4B:BA:B2:D5:AF:67:9C:DA:67:C1:44:5C:55`.
+
+Configuration:
+
+-   `AndroidSigning.Local.props` at the repository root (Git-ignored,
+    machine-local) is imported by `TravelApp.csproj`. For Android Release
+    builds only, it sets `AndroidKeyStore=true`,
+    `AndroidSigningKeyStore=$(USERPROFILE)\MerbyteKeys\TravelApp.keystore`,
+    `AndroidSigningKeyAlias=travelapp`,
+    `AndroidSigningStorePass=env:MERBYTE_ANDROID_STORE_PASS` and
+    `AndroidSigningKeyPass=env:MERBYTE_ANDROID_KEY_PASS`. It contains no
+    passwords.
+-   Passwords are supplied only through the user-scoped environment
+    variables `MERBYTE_ANDROID_STORE_PASS` and `MERBYTE_ANDROID_KEY_PASS`.
+    They are independent; set both, even if the values are the same.
+    Restart Visual Studio or the terminal after setting them.
+-   Never write a literal password into any file, command line, log,
+    document or agent conversation. Never create a password file.
+-   `env:` indirection is not supported for AAB packaging. Android
+    Release must stay APK-only (`AndroidPackageFormats=apk`) unless this
+    signing approach is revised and approved.
+
+Fail-closed guard: the `MerbyteValidateReleaseSigning` target in
+`TravelApp.csproj` runs before `BeforeBuild` and `SignAndroidPackage` for
+Android Release builds (not design-time builds). It fails the build when
+`AndroidKeyStore` is not `true`; the keystore path is empty, missing, or
+not the expected `MerbyteReleaseKeyStore`; the alias is empty or not
+`travelapp`; either password property is not the exact `env:` reference;
+AAB packaging is enabled; or either password environment variable is unset
+or empty. It checks only whether the variables are set and never reads
+their values into MSBuild properties or logs. Debug, iOS, Mac Catalyst and
+Windows builds are not affected. Moving the keystore requires an approved
+change to `MerbyteReleaseKeyStore` in `TravelApp.csproj`.
+
+Validation: after any signed build, inspect the actual APK with
+`scripts\Verify-AndroidApkSigning.ps1` (read-only; no secrets):
+
+``` powershell
+.\scripts\Verify-AndroidApkSigning.ps1 -Configuration Release -ApkPath <path to -Signed.apk>
+.\scripts\Verify-AndroidApkSigning.ps1 -Configuration Debug -ApkPath <path to -Signed.apk>
+```
+
+It fails if verification fails, if there is not exactly one signer, if
+the fingerprints differ from those above, if a Release APK is signed with
+the Android debug certificate or is debuggable, or if the package name is
+not `com.merbyte.travelapp`.
+
+Agents must not build, sign, publish or install Release packages, or
+change the keystore, alias, fingerprints or guard, without explicit human
+approval.
+
+#### Default APK Build and Signing Policy (Standing Instruction)
+
+Until the user explicitly changes this policy, every APK an agent builds
+for TravelApp must use the Release configuration and the approved Merbyte
+Release signing identity described above:
+
+1.  Build with `Configuration=Release`, not Debug.
+2.  Sign only with the approved configuration above: keystore
+    `%USERPROFILE%\MerbyteKeys\TravelApp.keystore`, alias `travelapp`,
+    passwords from `MERBYTE_ANDROID_STORE_PASS` and
+    `MERBYTE_ANDROID_KEY_PASS`.
+3.  Never fall back to the Android debug certificate for a Release APK.
+4.  After a successful build, run
+    `.\scripts\Verify-AndroidApkSigning.ps1 -Configuration Release -ApkPath "<path-to-Signed.apk>"`.
+5.  Confirm the APK has the approved Merbyte Release SHA-1
+    `CE:04:DE:56:C0:91:61:4A:5F:C5:1D:83:03:D4:35:76:80:62:41:AD`.
+6.  If the signing configuration is missing, signing fails, or
+    verification fails, stop and report the issue. Do not deliver an
+    incorrectly signed APK.
+7.  Never expose, request, print or store signing passwords in source
+    files, logs, prompts or reports.
+
+Approval boundary: this policy defines how an APK is built once an APK
+build has been authorised. It does not grant permission to build, sign,
+install, publish, distribute, commit or push. Existing stage-specific
+approval requirements remain unchanged.
+
+### 8.2 NAVER API HUB Prototype Credentials (Stage 16B)
+
+-   Prototype credentials live in `GoogleMaps.Local.props` (repository
+    root, Git-ignored, never committed): `GoogleMapsAndroidApiKey`,
+    `NaverMapsAndroidClientId` (NAVER Maps SDK, map rendering),
+    `NaverApiHubClientId` and `NaverApiHubClientSecret` (NAVER API HUB
+    Search Local), `AMapAndroidApiKey` and `AMapWebServiceApiKey`. The
+    NAVER Maps SDK client ID and the NAVER API HUB credentials are
+    different products; never use one in place of the other.
+-   Opt-in: the NAVER API HUB values are embedded in the Android manifest
+    (`com.merbyte.travelapp.NAVER_API_HUB_CLIENT_ID` and
+    `..._CLIENT_SECRET`, read by `NaverApiHubCredentialProvider`) only
+    when the build passes `-p:MerbyteNaverApiHubPrototype=true`. Without
+    it the values are empty and South Korea searches use the Google
+    Places fallback. With it the build fails (`MERBYTENAVER001`) if
+    either value is missing and warns (`MERBYTENAVER002`) that the APK
+    contains the Client Secret.
+-   An opted-in APK contains the NAVER API HUB Client Secret, which can
+    be extracted. Such APKs are controlled prototype artifacts (for
+    example the founder-distribution APKs in the Git-ignored
+    `artifacts/founder-distribution/`), not production-safe: never
+    upload them publicly. Build outputs in `bin/` and `obj/` of an
+    opted-in build also contain the secret. Rotate the secret in the NCP
+    console if an APK spreads beyond its intended recipients.
+-   Never print, log or report credential values. Verify packaged
+    credentials only by comparing them in memory and reporting
+    present/matches.
+-   Build or distribute an opted-in APK only when the user explicitly
+    authorises it.
 
 ## 9. NuGet and External Dependencies
 
@@ -448,14 +704,16 @@ The following decisions are intentionally open and must not be assumed:
 -   map SDK/control and native-binding strategy
 -   exact map abstraction/interface shape
 -   runtime/build-time provider-selection strategy (the country policy
-    itself is recorded in section 13.1)
+    and the routing and fallback rules are recorded in sections 13.1
+    and 7.3)
 -   MVVM toolkit versus framework `INotifyPropertyChanged`
     implementation
 -   HTTP/REST client strategy beyond the current per-service
     `HttpClient` (see section 13.1)
 -   secrets and configuration-loading mechanism, other than the Android
-    live-search key reuse in section 13.1 and the Android AMap prototype
-    credentials in section 13.2
+    live-search key reuse in section 13.1, the Android AMap prototype
+    credentials in section 13.2 and the Android Release signing
+    configuration in section 8.1
 -   release logging strategy
 -   test framework and test project
 -   CI/CD pipeline
@@ -464,7 +722,8 @@ The following decisions are intentionally open and must not be assumed:
 -   application-wide state-management architecture
 -   authentication architecture, if/when required
 -   backend/API architecture, if/when required (AMap Web Services calls
-    must move behind a backend before production; see section 13.2)
+    and NAVER API HUB Search Local must move behind a backend before
+    production; see sections 13.2 and 8.2)
 
 When one of these decisions becomes necessary, stop before implementing
 the irreversible part and present the options and recommendation to the
@@ -494,7 +753,9 @@ and do not settle the other open items above.
 -   China fallback: AMap rendering is not implemented in `MapHostView`.
     The live-search page preserves the AMap identity, shows a pinned
     Google fallback map, and displays the status
-    `Provider not supported by MapHostView`.
+    `Provider not supported by MapHostView`. (Superseded: AMap map
+    rendering now exists, and the China and South Korea fallback rules
+    are in section 7.3.)
 -   Current limitations: live-search credential retrieval is
     Android-only. iOS live search and NAVER iOS rendering are not
     implemented.
@@ -586,6 +847,20 @@ AMap Overseas prototype credentials, Android only (`2393291`):
     manifest contains both meta-data entries with substituted values.
     Nothing has been run on a device. iOS was not built.
 
+Status update after Stages 13–16B (the records above are kept as
+written):
+
+-   Coordinate conversion is now registered in `MauiProgram.cs` and used
+    for map display preparation (section 7.3, rule 9). It has still not
+    been validated against independent reference coordinates, and no
+    conversion page or tests exist.
+-   The AMap Android SDK is now present (`TravelApp.AMap.Android`) and
+    reads `com.amap.api.v2.apikey` for map rendering only (section
+    7.4). AMap POI search exists but is disabled. The AMap Web Services
+    key is still unused.
+-   Stage 16B: NAVER API HUB Search Local is implemented for South Korea
+    (sections 7.3 and 8.2).
+
 ## 14. Current Baseline
 
 At the time this document was created (commit `f5f3a05`):
@@ -617,7 +892,9 @@ longer describe the repository:
     the repository without an explicit approval record (see section
     7.1). Google Places Text Search for live search is a recorded
     decision (section 13.1). No AMap or NAVER iOS SDK has been
-    selected.
+    selected. (Update: an AMap Android binding is now present and used
+    for map rendering only; see sections 7.1 and 7.4. No NAVER iOS SDK
+    has been selected.)
 -   "no application-specific secrets/configuration mechanism has been
     selected": partially superseded. The Android live-search key
     reuse through `GoogleMaps.Local.props` is recorded in section
