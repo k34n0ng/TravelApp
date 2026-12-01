@@ -23,6 +23,57 @@ public class MapHostView : ContentView
         set => SetValue(PlaceProperty, value);
     }
 
+    /// <summary>Layer placement passed to a Google map; ignored by other providers.</summary>
+    public static readonly BindableProperty GooglePlacementProperty =
+        BindableProperty.Create(
+            nameof(GooglePlacement),
+            typeof(GoogleMapPlacement),
+            typeof(MapHostView),
+            null,
+            BindingMode.OneWay,
+            propertyChanged: OnGoogleSettingsChanged);
+
+    /// <summary>Base layer passed to a Google map; ignored by other providers.</summary>
+    public static readonly BindableProperty GoogleMapLayerProperty =
+        BindableProperty.Create(
+            nameof(GoogleMapLayer),
+            typeof(GoogleMapLayer),
+            typeof(MapHostView),
+            GoogleMapLayer.Road,
+            BindingMode.OneWay,
+            propertyChanged: OnGoogleSettingsChanged);
+
+    public GoogleMapPlacement? GooglePlacement
+    {
+        get => (GoogleMapPlacement?)GetValue(GooglePlacementProperty);
+        set => SetValue(GooglePlacementProperty, value);
+    }
+
+    public GoogleMapLayer GoogleMapLayer
+    {
+        get => (GoogleMapLayer)GetValue(GoogleMapLayerProperty);
+        set => SetValue(GoogleMapLayerProperty, value);
+    }
+
+    // Layer or placement changes update the existing Google map in place (no new control, no search).
+    private static void OnGoogleSettingsChanged(BindableObject bindable, object? oldValue, object? newValue)
+    {
+        var host = (MapHostView)bindable;
+        if (host.Content is GoogleMapView googleMap)
+        {
+            host.ApplyGoogleSettings(googleMap);
+        }
+    }
+
+    private void ApplyGoogleSettings(GoogleMapView googleMap)
+    {
+        // Only a placement prepared for this place is used.
+        googleMap.Placement = GooglePlacement != null && ReferenceEquals(GooglePlacement.Place, Place)
+            ? GooglePlacement
+            : null;
+        googleMap.MapLayer = GoogleMapLayer;
+    }
+
     public MapHostView()
     {
         _resolver = Application.Current?.Handler?.MauiContext?.Services
@@ -64,6 +115,7 @@ public class MapHostView : ContentView
             {
                 googleMap.InitialCenter = place.Location;
                 googleMap.SelectedPlace = place;
+                ApplyGoogleSettings(googleMap);
             }
             else if (mapControl is NaverMapView naverMap)
             {

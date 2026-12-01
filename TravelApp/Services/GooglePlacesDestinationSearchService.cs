@@ -232,6 +232,8 @@ public sealed class GooglePlacesDestinationSearchService : IDestinationSearchSer
         }
 
         // Provider is assigned by the caller from the country policy; no provider place ID or deep link.
+        // The coordinate is kept exactly as returned; mainland-China results are labelled GCJ-02
+        // (GooglePlacesCoordinatePolicy), everything else WGS-84.
         return new MapPlace
         {
             Name = name.Trim(),
@@ -239,7 +241,8 @@ public sealed class GooglePlacesDestinationSearchService : IDestinationSearchSer
             City = city,
             CountryCode = countryCode,
             Category = GetString(item, "primaryType"),
-            Location = location
+            Location = location,
+            CoordinateSystem = GooglePlacesCoordinatePolicy.ResolveCoordinateSystem(countryCode)
         };
     }
 

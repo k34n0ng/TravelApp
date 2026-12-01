@@ -3,6 +3,7 @@ using Android.Gms.Maps;
 using Android.Gms.Maps.Model;
 using Microsoft.Maui.Handlers;
 using TravelApp.Controls;
+using TravelApp.Models;
 
 namespace TravelApp.Platforms.Android.Handlers
 {
@@ -10,13 +11,17 @@ namespace TravelApp.Platforms.Android.Handlers
     {
         private GoogleMap? _googleMap;
         private Marker? _currentMarker;
+        // Coordinate of the marker currently drawn (null when none), to detect pin moves on layer switch.
+        private GeoCoordinate? _markerLocation;
 
         public static IPropertyMapper<GoogleMapView, GoogleMapViewHandler> Mapper =
             new PropertyMapper<GoogleMapView, GoogleMapViewHandler>(ViewMapper)
             {
                 [nameof(GoogleMapView.InitialCenter)] = MapInitialCenter,
                 [nameof(GoogleMapView.InitialZoom)] = MapInitialZoom,
-                [nameof(GoogleMapView.SelectedPlace)] = MapSelectedPlace
+                [nameof(GoogleMapView.SelectedPlace)] = MapSelectedPlace,
+                [nameof(GoogleMapView.Placement)] = MapPlacement,
+                [nameof(GoogleMapView.MapLayer)] = MapMapLayer
             };
 
         public GoogleMapViewHandler() : base(Mapper)
@@ -39,23 +44,53 @@ namespace TravelApp.Platforms.Android.Handlers
         private void OnMapReady(GoogleMap googleMap)
         {
             _googleMap = googleMap;
+            UpdateMapType();
             UpdateCamera();
             UpdateMarker();
         }
 
         private void UpdateCamera()
         {
-            if (_googleMap != null && VirtualView?.InitialCenter != null)
+            var target = VirtualView?.GetCameraTarget();
+            if (_googleMap != null && target != null)
             {
-                var latLng = new LatLng(
-                    VirtualView.InitialCenter.Latitude,
-                    VirtualView.InitialCenter.Longitude);
+                var latLng = new LatLng(target.Latitude, target.Longitude);
 
-                var zoom = (float)VirtualView.InitialZoom;
+                var zoom = (float)VirtualView!.InitialZoom;
 
                 _googleMap.MoveCamera(
                     CameraUpdateFactory.NewLatLngZoom(latLng, zoom));
             }
+        }
+
+        private void UpdateMapType()
+        {
+            if (_googleMap == null || VirtualView == null)
+            {
+                return;
+            }
+
+            _googleMap.MapType = VirtualView.MapLayer switch
+            {
+                GoogleMapLayer.Satellite => GoogleMap.MapTypeSatellite,
+                GoogleMapLayer.Hybrid => GoogleMap.MapTypeHybrid,
+                _ => GoogleMap.MapTypeNormal
+            };
+        }
+
+        /// <summary>
+        /// Layer switch: move the camera only if the pin itself moved (mainland China, Road/Hybrid ↔
+        /// Satellite), keeping the user's zoom. Otherwise the camera is left exactly where it is.
+        /// </summary>
+        private void RecenterIfMarkerMoved(GeoCoordinate? previous)
+        {
+            if (_googleMap == null || !GoogleMapPlacement.MarkerMoved(previous, _markerLocation))
+            {
+                return;
+            }
+
+            _googleMap.MoveCamera(
+                CameraUpdateFactory.NewLatLng(new LatLng(_markerLocation!.Latitude, _markerLocation.Longitude)));
         }
 
         private void UpdateMarker()
@@ -71,7 +106,9 @@ namespace TravelApp.Platforms.Android.Handlers
                 _currentMarker = null;
             }
 
-            var place = VirtualView?.SelectedPlace;
+            _markerLocation = null;
+
+            var place = VirtualView?.GetMarkerPlace();
             if (place?.Location != null)
             {
                 var latLng = new LatLng(
@@ -83,6 +120,7 @@ namespace TravelApp.Platforms.Android.Handlers
                     .SetTitle(place.Name ?? string.Empty);
 
                 _currentMarker = _googleMap.AddMarker(markerOptions);
+                _markerLocation = place.Location;
             }
         }
 
@@ -101,6 +139,20 @@ namespace TravelApp.Platforms.Android.Handlers
             handler.UpdateMarker();
         }
 
+        private static void MapPlacement(GoogleMapViewHandler handler, GoogleMapView view)
+        {
+            handler.UpdateCamera();
+            handler.UpdateMarker();
+        }
+
+        private static void MapMapLayer(GoogleMapViewHandler handler, GoogleMapView view)
+        {
+            var previous = handler._markerLocation;
+            handler.UpdateMapType();
+            handler.UpdateMarker();
+            handler.RecenterIfMarkerMoved(previous);
+        }
+
         protected override void DisconnectHandler(MapView platformView)
         {
             if (_currentMarker != null)
@@ -108,6 +160,7 @@ namespace TravelApp.Platforms.Android.Handlers
                 _currentMarker.Remove();
                 _currentMarker = null;
             }
+            _markerLocation = null;
             _googleMap = null;
             platformView.OnDestroy();
             base.DisconnectHandler(platformView);

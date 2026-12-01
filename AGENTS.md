@@ -236,7 +236,8 @@ Implemented (Android):
     (section 8.2); other builds report "not configured" and use the
     Google Places fallback.
 -   Live Map Search page layout (Stage 16B.3): only the search bar and
-    the provider-button row are content-sized; status messages and the
+    the provider-button row (since Task A, together with the Google
+    layer-button row) are content-sized; status messages and the
     result list share one star-sized region with their own scrolling, so
     the provider buttons and the map keep a fixed position.
 -   Map rendering: `MapHostView` creates `GoogleMapView`,
@@ -245,6 +246,45 @@ Implemented (Android):
 -   Offline WGS-84 / GCJ-02 conversion and coverage classification
     (section 13.2), registered in `MauiProgram.cs` and used for display
     preparation only (section 7.3).
+-   Google Maps layers (Task A, A2): Road (default), Satellite and
+    Hybrid, selected with a Road / Satellite / Hybrid button row on the
+    Live Map Search page. The buttons are enabled only while a Google
+    map is shown; the chosen layer is kept across searches and provider
+    switches for the life of the page (no persistent storage).
+    Layer-specific pin positions come from the shared
+    `IGoogleMapPlacementService` / `GoogleMapPlacementService` and
+    `GoogleMapPlacement` (rules in section 7.3, rule 9); the satellite
+    conversion is computed once, lazily. `GoogleMapView` (`MapLayer`,
+    `Placement`) and `MapHostView` (`GoogleMapLayer`,
+    `GooglePlacement`) pass them to the handlers. The Android and iOS
+    `GoogleMapViewHandler`s set the native map type and move the camera
+    on a layer switch only when the pin coordinate changes, keeping the
+    zoom. Android was device-tested on the LG V40 (Task A3, passed); the
+    iOS handler is implemented to the same behaviour but has not been
+    built or tested.
+-   Map button visual states (Task A3): the six Live Map Search map
+    buttons (Google, NAVER, AMap; Road, Satellite, Hybrid) use the page's
+    `MapButtonStyle`. Selected (the visible map or the active Google
+    layer): existing `Primary` colour `#512BD4`, white text. Available
+    (enabled, not selected): green `#66BB6A`, black text. Disabled:
+    existing `Gray200`, black text. Selected takes precedence over
+    available and disabled. The state comes from explicit ViewModel
+    properties (`GoogleButtonState` … `HybridButtonState`,
+    `Models/MapButtonVisualState`, attached `Controls/MapButtonState`),
+    not from the platform Button `IsEnabled` property alone: an
+    `IsEnabled`-based style trigger did not refresh when a command became
+    available again on Android (defect found and fixed during Task A3).
+    While AMap or NAVER is shown, the retained Google layer is not
+    highlighted (all layer buttons disabled). Commands, enablement and
+    selection logic are unchanged. Verified on the LG V40 (Task A3,
+    passed after the fix).
+-   Task A3 device verification (LG V40, Android 10; evidence and results
+    in `docs/task-a3-android-device-test/README.md`): signed Release APK
+    with the NAVER opt-in; NAVER Local Search and NAVER map display,
+    Google Road/Satellite/Hybrid, AMap display and the six button states
+    passed. Not yet verified: iOS (not built or tested), preservation of
+    a non-default zoom on layer switch, and dark-mode contrast of the map
+    buttons.
 -   AMap Android binding `TravelApp.AMap.Android`
     (`com.amap.api:3dmap-location-search` `11.2.100_loc11.2.100_sea9.8.1`,
     pinned) with deterministic Release packaging of the ARM64 map
@@ -302,6 +342,12 @@ Status and evidence per stage: `docs/project-tracker.md`.
 Do not treat an example interface name such as `IMapService` as an
 already-approved design.
 
+Approved abstraction changes (Task A, explicitly authorised by the
+owner): `GoogleMapView` gained the `MapLayer` and `Placement` bindable
+properties and `MapHostView` gained `GoogleMapLayer` and
+`GooglePlacement`, passed to Google maps only. The guardrails above
+still apply to any further change.
+
 The AMap binding version, its extraction and packaging targets, the
 `AMapCapabilities` settings, the NAVER API HUB endpoint and credential
 wiring, and the `MerbyteNaverApiHubPrototype` opt-in fall under these
@@ -314,7 +360,7 @@ Map provider by destination country:
 | Destination | Discovery | Displayed results (current) | Map provider |
 |---|---|---|---|
 | South Korea (`KR`) | Google Places | NAVER API HUB Search Local; Google Places fallback | NAVER Maps for NAVER results; Google Maps for the fallback |
-| Mainland China (`CN`) | Google Places | Google Places (AMap search disabled, section 7.4) | Google Maps; AMap map on request (approximate converted pin) |
+| Mainland China (`CN`) | Google Places (coordinate treated as GCJ-02, rule 9) | Google Places (AMap search disabled, section 7.4) | Google Maps (layer-specific pin, rule 9); AMap map on request (original GCJ-02, no conversion) |
 | All other countries | Google Places | Google Places | Google Maps |
 
 Rules:
@@ -371,17 +417,38 @@ Rules:
     this request behind a backend, which has not been designed or
     approved.
 9.  Coordinates: do not assume an unverified provider coordinate format
-    or datum. Google results are WGS-84. NAVER Search Local `mapx` is
-    longitude and `mapy` is latitude, each a string of digits equal to
-    WGS-84 degrees × 10^7 (documented as WGS-84; the scale was verified
-    against independent landmark coordinates and NAVER map labels);
-    values in any other form, or outside South Korea, are rejected.
-    NAVER results are never converted (no GCJ-02). AMap results are
-    tagged GCJ-02 (unverified for overseas output). Convert only for
-    display, only with the existing conversion service, never modify
-    the source result, and label any converted pin as approximate
-    (currently: a Google China result shown on the AMap map). Do not
-    change the conversion algorithm.
+    or datum.
+    -   Google Places results with structured country `CN` (mainland
+        China) are labelled GCJ-02 by `GooglePlacesCoordinatePolicy`
+        (owner-approved application policy, Task A). The coordinate is
+        kept exactly as returned; only the `CoordinateSystem` label is
+        set. This is TripTrace's policy, based on Stage 4B visual tests
+        and the LG V40 G1/G2 device test; Google does not document a
+        GCJ-02 datum for Places, and it has not been verified against
+        independent ground truth. Google Places results for every other
+        country, including Hong Kong (`HK`), Macau (`MO`) and Taiwan
+        (`TW`), and results without a country, are WGS-84.
+    -   Google Maps layers (`IGoogleMapPlacementService`): a GCJ-02 place
+        is pinned at its original coordinate on Road (default) and
+        Hybrid, and at its GCJ-02 → WGS-84 conversion on Satellite. Any
+        other place uses its own coordinate on every layer and is never
+        converted. If the conversion is refused (near or outside the
+        coverage region), Satellite shows no pin and a notice.
+    -   AMap map: GCJ-02 places (including mainland-China Google Places
+        results) are shown at their original coordinate, without
+        conversion. The WGS-84 → GCJ-02 approximate-pin path remains
+        only for WGS-84 places and is labelled approximate.
+    -   NAVER Search Local `mapx` is longitude and `mapy` is latitude,
+        each a string of digits equal to WGS-84 degrees × 10^7
+        (documented as WGS-84; the scale was verified against
+        independent landmark coordinates and NAVER map labels); values
+        in any other form, or outside South Korea, are rejected. NAVER
+        results are never converted (no GCJ-02).
+    -   AMap results (future AMap Search API, currently disabled) are
+        tagged GCJ-02 and follow the same Google layer rules.
+    -   Convert only for display, only with the existing conversion
+        service, and never modify the source result. Do not change the
+        conversion algorithm or the coverage boundaries.
 
 ### 7.4 AMap Map-Rendering-Only Restriction (Standing Instruction)
 
@@ -528,6 +595,15 @@ for TravelApp must use the Release configuration and the approved Merbyte
 Release signing identity described above:
 
 1.  Build with `Configuration=Release`, not Debug.
+1a. Always pass the NAVER API HUB prototype opt-in explicitly
+    (`-p:MerbyteNaverApiHubPrototype=true`) when building a signed
+    Android Release APK, whether or not the task concerns NAVER (owner
+    instruction, Task A3; omitting it produced an APK without NAVER
+    Local Search). Confirm `MERBYTENAVER002` appears in the build output
+    and that both NAVER manifest values are present and non-empty,
+    without printing them. Never silently omit the flag. Such APKs
+    contain the NAVER Client Secret and must not be distributed
+    (section 8.2).
 2.  Sign only with the approved configuration above: keystore
     `%USERPROFILE%\MerbyteKeys\TravelApp.keystore`, alias `travelapp`,
     passwords from `MERBYTE_ANDROID_STORE_PASS` and
@@ -576,7 +652,9 @@ approval requirements remain unchanged.
     credentials only by comparing them in memory and reporting
     present/matches.
 -   Build or distribute an opted-in APK only when the user explicitly
-    authorises it.
+    authorises it. Once a signed Android Release APK build is
+    authorised, the opt-in is mandatory (section 8.1, step 1a); never
+    distribute, upload or share the resulting APK.
 
 ## 9. NuGet and External Dependencies
 

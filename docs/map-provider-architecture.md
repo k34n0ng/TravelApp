@@ -1,6 +1,8 @@
 # Map Provider Architecture — Merbyte TravelApp (TripTrace)
 
-Status as of Stage 16C (2026-11-29). Authoritative rules are in
+Status as of Stage 16C (2026-11-29), with the Task A / A2 Google layer
+and mainland-China coordinate policy (2026-12-01, section 3.1).
+Authoritative rules are in
 `AGENTS.md` sections 7.3 (routing and fallback), 7.4 (AMap
 map-rendering-only restriction) and 8.2 (NAVER API HUB prototype
 credentials). This document records the design, the implementation and
@@ -15,7 +17,7 @@ Most of this work is uncommitted in the working tree on `main`
 | Destination | Discovery | Displayed results | Map provider |
 |---|---|---|---|
 | South Korea (`KR`) | Google Places | NAVER API HUB Search Local (fallback: Google Places) | NAVER Maps (fallback: Google Maps) |
-| Mainland China (`CN`) | Google Places | Google Places (AMap search disabled, section 6) | Google Maps; AMap map on request |
+| Mainland China (`CN`) | Google Places (coordinate treated as GCJ-02, section 3.1) | Google Places (AMap search disabled, section 6) | Google Maps (layer-specific pin); AMap map on request (original GCJ-02) |
 | All other countries | Google Places | Google Places | Google Maps |
 
 Country policy: `Services/MapProviderResolver.cs` (`CN` → AMap,
@@ -44,7 +46,9 @@ flowchart TD
     A -->|true - future, needs approval| AS[AMap POI search]
     AS -->|results| AM[AMap result on AMap]
     AS -->|unavailable / declined / failed / no match| AF
-    AF -.->|user taps AMap button| AV[Same Google result on the AMap map:<br/>display copy converted WGS-84 to GCJ-02,<br/>pin labelled approximate]
+    AF -.->|user taps AMap button| AV[Same Google result on the AMap map:<br/>original coordinate, treated as GCJ-02,<br/>no conversion]
+    AF -.->|Google layer| GL[Road / Hybrid: original GCJ-02<br/>Satellite: converted to WGS-84]
+    AM -.->|future: shown on Google| GL
 ```
 
 Key behaviours (source of truth: `RoutedDestinationSearchService.cs`,
@@ -75,8 +79,10 @@ Key behaviours (source of truth: `RoutedDestinationSearchService.cs`,
 
 | Source / target | Coordinate system | Status |
 |---|---|---|
-| Google Places results | WGS-84 (`MapPlace` default) | Google documentation |
-| Google Maps display | WGS-84 | Google documentation |
+| Google Places results, mainland China (country `CN`) | Treated as GCJ-02 (`GooglePlacesCoordinatePolicy`); coordinate unchanged | TripTrace application policy (Task A), not a Google-documented datum; see section 3.1 |
+| Google Places results, all other countries (including `HK`, `MO`, `TW`) and results without a country | WGS-84 (`MapPlace` default) | Google documents `LatLng` as WGS-84 "unless specified otherwise" |
+| Google Maps display, mainland China | Road and Hybrid aligned with GCJ-02; Satellite imagery aligned with WGS-84 | Stage 4B visual tests (±50 m estimates) and LG V40 G1/G2; not independently surveyed |
+| Google Maps display, elsewhere | WGS-84 | Google documentation |
 | NAVER Search Local results | WGS-84; `mapx` = longitude, `mapy` = latitude, strings of degrees × 10^7 | WGS-84 documented by NCP; the × 10^7 scale is not documented and was verified (section 4.3) |
 | NAVER Maps display | `LatLng(latitude, longitude)` in decimal degrees ("geographic coordinate system") | WGS-84 not stated explicitly in the SDK guide; NAVER result pins land on NAVER's own map labels |
 | AMap POI search results (dormant) | tagged GCJ-02 | Not stated in AMap's overseas documentation; unverified |
@@ -86,15 +92,75 @@ Conversions happen only for display, only through the existing
 `ICoordinateConversionService`, and never modify the source result:
 
 -   NAVER results: no conversion (no GCJ-02).
--   AMap-sourced GCJ-02 result shown on Google: GCJ-02 → WGS-84
-    (pre-existing path; not exercised while AMap search is disabled).
--   Google WGS-84 result shown on the AMap map (owner-approved,
-    Stage 14B): WGS-84 → GCJ-02. The display copy is renamed
-    "… (approximate, converted)" and the status states that the
-    conversion is not independently verified.
+-   GCJ-02 place on Google Maps: Road and Hybrid use the original
+    coordinate; Satellite uses GCJ-02 → WGS-84 (section 3.1).
+-   GCJ-02 place on the AMap map (mainland-China Google Places results
+    now; AMap search results in future): original coordinate, no
+    conversion.
+-   WGS-84 place on the AMap map: WGS-84 → GCJ-02, display copy renamed
+    "… (approximate, converted)" (Stage 14B path). Since Task A,
+    mainland-China Google Places results are GCJ-02 and no longer take
+    this path.
 
 The WGS-84 ↔ GCJ-02 conversion has not been validated against trusted
 reference points (see tracker; Stage 17).
+
+### 3.1 Mainland China: Google layers and AMap (Task A, A2)
+
+Current situation (AMap Search API access pending):
+
+-   Google Places performs the initial search.
+-   If the result identifies mainland China (structured country `CN`),
+    TripTrace treats the returned coordinate as GCJ-02. The original
+    coordinate is never changed; only its `CoordinateSystem` label is
+    set.
+-   Google Road (default): original GCJ-02.
+-   Google Hybrid: original GCJ-02 (road overlays take priority).
+-   Google Satellite: GCJ-02 converted to WGS-84 with the existing
+    conversion service, computed once and only when Satellite is first
+    shown. If the conversion is refused (near or outside the coverage
+    region), Satellite shows no pin and a notice.
+-   AMap map: original GCJ-02, no conversion.
+
+Future situation (once AMap Search API access is granted and approved):
+
+-   AMap Search API becomes the authoritative search source for mainland
+    China, and its results provide GCJ-02 coordinates.
+-   The same Google Road, Satellite and Hybrid rules apply to them.
+-   AMap continues to display the original GCJ-02 coordinate.
+
+Hong Kong, Macau and Taiwan are excluded from mainland-China GCJ-02
+handling: their Google results are WGS-84 and are the same on every
+layer. The coverage region (unchanged) also excludes them from
+conversion.
+
+Technical qualification: the datum of Google Places coordinates in
+mainland China has not been conclusively established, either from
+Google's API documentation or from physical ground-truth verification.
+The GCJ-02 treatment is TripTrace's approved current application policy,
+based on Stage 4B visual tests
+(`docs/gcj02-stage-4b-google-layer-validation-report.md`) and the LG V40
+G1/G2 device test, not a proven statement about Google's API internals.
+See `docs/gcj02-google-places-coordinate-investigation.md`.
+
+Implementation:
+
+| Component | Role |
+|---|---|
+| `Services/GooglePlacesCoordinatePolicy.cs` | `CN` → GCJ-02, everything else → WGS-84; applied in `GooglePlacesDestinationSearchService` |
+| `Models/GoogleMapLayer.cs` | Road, Satellite, Hybrid |
+| `Models/GoogleMapPlacement.cs` | Per-layer pin (`GetMarkerPlace`), notice, lazily cached satellite position; `MarkerMoved` camera rule |
+| `Services/GoogleMapPlacementService.cs` | Creates placements; the only Google-side caller of the conversion service |
+| `Controls/GoogleMapView.cs`, `Controls/MapHostView.cs` | `MapLayer` / `Placement` and `GoogleMapLayer` / `GooglePlacement` (Google maps only) |
+| `Platforms/Android/Handlers/GoogleMapViewHandler.cs`, `Platforms/iOS/Handlers/GoogleMapViewHandler.cs` | Native map type; marker per layer; camera moves on a layer switch only if the pin coordinate changes, keeping the zoom |
+| `ViewModels/LiveMapSearchViewModel.cs`, `Views/LiveMapSearchPage.xaml` | Road / Satellite / Hybrid buttons, enabled only while a Google map is shown; the layer persists across searches and provider switches for the page's lifetime |
+
+Verification: scratch harnesses outside the repository (no test project
+is approved): 29 coordinate checks and 27 camera/ViewModel checks, all
+passing. Android Release builds; the layers have not yet been tested on
+a device. iOS has the same handler behaviour in source but has not been
+built or tested (the iOS build stops at XBD002, Google Maps iOS SDK
+unpacking).
 
 ## 4. NAVER
 
@@ -187,8 +253,9 @@ on-screen keyboard has not been validated on a physical device.
 
 AMap is a map-rendering provider only; it is not a full AMap
 integration. Implemented: SDK initialisation needed for display, map
-tiles, roads and Chinese labels, camera, zoom and a marker, with
-WGS-84 → GCJ-02 preparation of approximate pins. Not implemented and
+tiles, roads and Chinese labels, camera, zoom and a marker (GCJ-02
+places at their original coordinate; WGS-84 places through WGS-84 →
+GCJ-02 approximate pins, section 3). Not implemented and
 prohibited: POI search (dormant code, disabled), geocoding and reverse
 geocoding, routing and navigation, location services, Web Services and
 any other AMap service.

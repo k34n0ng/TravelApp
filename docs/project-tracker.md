@@ -1,12 +1,14 @@
 # Merbyte TravelApp (TripTrace) — Project Tracker
 
-Last updated: Stage 16C (2026-11-29). Created in Stage 14C; no earlier
+Last updated: Task A3 (2026-12-02). Created in Stage 14C; no earlier
 tracker existed in the repository or its Git history. Rules:
 `AGENTS.md`. Architecture and evidence: `docs/map-provider-architecture.md`.
 
-Repository state: branch `main`, HEAD `21ba9e1`. The work from Stage 13
-onwards (and the earlier AMap prototype work) is uncommitted in the
-working tree. Nothing has been committed or pushed since `21ba9e1`.
+Repository state: branch `main`. Stage 13–16D work was committed in
+`9b9db62` and `4f83699`; the GCJ-02 validation documents and Tasks A, A2
+and A3 are committed together after `4f83699` (Task A3 closure). The
+Stage 4B screenshots (`docs/gcj02-stage-4b-screenshots/`) are kept
+locally and not committed (imagery redistribution terms not cleared).
 
 ## Stages
 
@@ -29,7 +31,11 @@ working tree. Nothing has been committed or pushed since `21ba9e1`.
 | Stage 16B.3 | Live Map Search layout stabilisation and signed Release APK | Completed |
 | Stage 16C | Documentation and prototype baseline update | Completed |
 | Stage 16D | Physical-device validation of the Stage 16B.3 APK (Samsung Galaxy S22 Ultra) | Passed — reported by the owner (manual test, not performed or independently verified by the agent) |
-| Stage 17 | WGS-84 / GCJ-02 conversion validation | Not started (needs approval) |
+| Stage 17 | WGS-84 / GCJ-02 conversion validation | In progress as the eight-location programme: register, reference-source assessment and LDDGO comparison done; Measurement A (independent WGS-84 references) not started; no location Verified |
+| Stage 4B | Google Maps layer behaviour in mainland China (Road/Satellite/Hybrid vs GCJ-02/WGS-84) | Completed (visual, ±50 m; `docs/gcj02-stage-4b-google-layer-validation-report.md`) |
+| G1/G2 | Google Places coordinates in mainland China (LG V40) | Completed: GCJ-02-like for Plaza Central; adopted as application policy, not a proven datum (`docs/gcj02-google-places-coordinate-investigation.md`) |
+| Task A / A2 | Google Road/Satellite/Hybrid layers and layer-specific placement; camera, layer-control and persistence refinements; documentation | Completed |
+| Task A3 | LG V40 device verification, NAVER opt-in build correction, six map-button visual states | Completed (see below) |
 | AMap additional capabilities | POI search and other services | Blocked (awaiting AMap sales response and owner approval) |
 
 ## Current capability status
@@ -45,8 +51,10 @@ working tree. Nothing has been committed or pushed since `21ba9e1`.
 | AMap POI search | Dormant code, disabled at the capability, router and service levels (map-only restriction); never run |
 | AMap geocoding/reverse geocoding, routing/navigation, location, Web Services | Not implemented and prohibited |
 | NAVER Maps rendering (Android) | Working (single selected-result marker) |
-| Live Map Search layout | Provider buttons and map fixed (emulator measurements, Stage 16B.3; owner-reported pass on the S22, Stage 16D) |
-| WGS-84 / GCJ-02 conversion | Used for display (Google CN result on AMap); accuracy not validated |
+| Live Map Search layout | Provider buttons and map fixed (emulator measurements, Stage 16B.3; owner-reported pass on the S22, Stage 16D); Google layer-button row added (Task A) |
+| Google Maps Road / Satellite / Hybrid (Android) | Working (LG V40, Task A3); mainland-China results: Road/Hybrid original GCJ-02, Satellite converted WGS-84 |
+| Map button visual states | Working (LG V40, Task A3): selected Primary/white, available green/black, disabled grey/black |
+| WGS-84 / GCJ-02 conversion | Used for display only (Google Satellite pin for GCJ-02 places; WGS-84 places on AMap). Mainland-China Google Places results are treated as GCJ-02 (policy). Accuracy not validated |
 
 ## GCJ-02 conversion foundation (history)
 
@@ -168,6 +176,36 @@ working tree. Nothing has been committed or pushed since `21ba9e1`.
     individual checks (for example full on-screen keyboard behaviour or
     each fallback case) are not itemised in this record.
 
+## Task A3 — LG V40 device verification (2026-12-02)
+
+Details, screenshots and the button-state table:
+`docs/task-a3-android-device-test/README.md`.
+
+-   Signed Android Release build with `-p:MerbyteNaverApiHubPrototype=true`:
+    0 errors; `MERBYTENAVER002` appeared. The earlier Task A/A2 APKs had
+    been built without the opt-in, so NAVER reported "not configured";
+    the opt-in is now mandatory for signed Release builds (`AGENTS.md`
+    section 8.1, step 1a).
+-   APK signing verification PASS 9/9 (Merbyte SHA-1
+    `CE:04:DE:56:C0:91:61:4A:5F:C5:1D:83:03:D4:35:76:80:62:41:AD`). Both
+    NAVER API HUB manifest values present and non-empty (values never
+    printed).
+-   Installed with `adb install -r` on the LG V40 (LM-V405, Android 10);
+    app data and the AMap consent were preserved.
+-   PASS: NAVER Local Search and NAVER map display; Google Road,
+    Satellite and Hybrid regression (Plaza Central pins and notices,
+    camera moves only when the pin moves); AMap display with the Plaza
+    Central marker on AMap's 中环广场; six map-button states.
+-   Button styling passed after fixing an initial Android state-refresh
+    defect (re-enabled buttons stayed grey with an `IsEnabled`-based
+    style trigger; states now come from ViewModel properties).
+-   Scratch harnesses (outside the repository): coordinate 29/29,
+    ViewModel 35/35. No crashes or ANRs.
+-   Earlier Task A3 run (same day, before the opt-in build): Road,
+    Satellite, Hybrid, repeated switching (pixel-identical results),
+    camera, AMap, persistence, Hong Kong and Singapore regressions all
+    passed.
+
 ## Outstanding technical work (not started unless stated)
 
 | # | Item | Depends on |
@@ -183,6 +221,11 @@ working tree. Nothing has been committed or pushed since `21ba9e1`.
 | 9 | Investigate the AMap native library loading before consent | Owner approval |
 | 10 | Fresh-machine validation of the AMap packaging extraction | A clean environment |
 | 11 | Review the Maven cache path assumption and the cross-project `obj` coupling | — |
+| 12 | NAVER Local Search relevance: "Gyeongbokgung Palace, Seoul" returned nearby businesses (for example 유니크피스) rather than the palace (Task A3). Investigate query construction, sorting (`sort=random`) and result relevance; the search implementation was not changed | Owner approval |
+| 13 | iOS build and runtime verification (Task A/A2/A3 iOS code is source-level only; the iOS build stops at XBD002) | Mac/Xcode environment |
+| 14 | Device verification that a non-default zoom is preserved on a Google layer switch (adb could not produce zoom gestures) | Manual device test |
+| 15 | Dark-mode contrast of the map buttons (selected uses `PrimaryDark` with white text) | Device test in dark mode |
+| 16 | Measurement A for the eight GCJ-02 locations (independent WGS-84 references; plan in the Stage 4B report, section 13) | Owner approval; reference sources |
 
 Other open items: `IMapProviderResolver.Resolve("CN")` still throws (no
 AMap `IMapProvider`; not used by live search); iOS has no NAVER SDK

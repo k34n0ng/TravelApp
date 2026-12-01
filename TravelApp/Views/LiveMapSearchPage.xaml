@@ -20,11 +20,48 @@
         <Style TargetType="controls:AMapMapView">
             <Setter Property="InitialZoom" Value="17" />
         </Style>
+
+        <!--
+            The six map buttons (Google / NAVER / AMap and Road / Satellite / Hybrid). Visual states only:
+              selected (currently shown map or layer): default selected colour (Primary), white text;
+              available (enabled, not selected): green, black text;
+              disabled (not selected): grey, black text.
+            The state comes from the ViewModel (MapButtonState.State: selected first, then the existing
+            command enablement). Explicit style without the default VisualStateManager (whose setters
+            would override these triggers). Size setters are copied unchanged from the default Button
+            style. Exactly one of the three triggers applies at a time.
+        -->
+        <Color x:Key="MapButtonAvailableColor">#66BB6A</Color>
+        <Style x:Key="MapButtonStyle" TargetType="Button">
+            <Setter Property="FontFamily" Value="OpenSansRegular" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="BorderWidth" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="MinimumHeightRequest" Value="44" />
+            <Setter Property="MinimumWidthRequest" Value="44" />
+            <Setter Property="BackgroundColor" Value="{StaticResource Gray200}" />
+            <Setter Property="TextColor" Value="{StaticResource Black}" />
+            <Style.Triggers>
+                <Trigger TargetType="Button" Property="controls:MapButtonState.State" Value="{x:Static models:MapButtonVisualState.Disabled}">
+                    <Setter Property="BackgroundColor" Value="{StaticResource Gray200}" />
+                    <Setter Property="TextColor" Value="{StaticResource Black}" />
+                </Trigger>
+                <Trigger TargetType="Button" Property="controls:MapButtonState.State" Value="{x:Static models:MapButtonVisualState.Available}">
+                    <Setter Property="BackgroundColor" Value="{StaticResource MapButtonAvailableColor}" />
+                    <Setter Property="TextColor" Value="{StaticResource Black}" />
+                </Trigger>
+                <Trigger TargetType="Button" Property="controls:MapButtonState.State" Value="{x:Static models:MapButtonVisualState.Selected}">
+                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource PrimaryDark}}" />
+                    <Setter Property="TextColor" Value="{StaticResource White}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </ContentPage.Resources>
 
     <!--
         Layout (Stage 16B.3): only rows 0 and 2 are Auto, and both have content of constant height
-        (search bar; single-line provider buttons). All variable content (activity, status and
+        (search bar; single-line provider buttons and, since Task A, single-line Google layer buttons). All variable content (activity, status and
         fallback messages, result details, the result list) lives in row 1, a star-sized region with
         its own scrolling, so it can never push the provider buttons (row 2) or the map (row 3) down.
         Rows 1 and 3 share the remaining height in a fixed proportion.
@@ -60,6 +97,7 @@
                     <Label Text="{Binding SourceText}" />
                     <Label Text="{Binding ProviderText}" />
                     <Label Text="{Binding RendererText}" />
+                    <Label Text="{Binding GoogleLayerText}" />
                 </VerticalStackLayout>
             </ScrollView>
 
@@ -79,21 +117,40 @@
             </CollectionView>
         </Grid>
 
-        <HorizontalStackLayout Grid.Row="2" Spacing="8">
-            <Button Text="Google" Command="{Binding ShowGoogleCommand}" />
-            <Button Text="NAVER" Command="{Binding ShowNaverCommand}" />
-            <Button Text="AMap" Command="{Binding ShowAMapCommand}" />
-        </HorizontalStackLayout>
+        <!-- Row 2: two single-line button rows of constant height (provider; Google layer). -->
+        <VerticalStackLayout Grid.Row="2" Spacing="8">
+            <HorizontalStackLayout Spacing="8">
+                <Button Text="Google" Command="{Binding ShowGoogleCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding GoogleButtonState}" />
+                <Button Text="NAVER" Command="{Binding ShowNaverCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding NaverButtonState}" />
+                <Button Text="AMap" Command="{Binding ShowAMapCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding AMapButtonState}" />
+            </HorizontalStackLayout>
+            <!-- Google Maps layer; applies to Google maps only and never repeats the search. -->
+            <HorizontalStackLayout Spacing="8">
+                <Button Text="Road" Command="{Binding ShowRoadLayerCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding RoadButtonState}" />
+                <Button Text="Satellite" Command="{Binding ShowSatelliteLayerCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding SatelliteButtonState}" />
+                <Button Text="Hybrid" Command="{Binding ShowHybridLayerCommand}" Style="{StaticResource MapButtonStyle}"
+                        controls:MapButtonState.State="{Binding HybridButtonState}" />
+            </HorizontalStackLayout>
+        </VerticalStackLayout>
 
         <!-- Fallback Google map: shown on open and on no results/errors (no pin), and for unsupported providers (destination pinned). -->
         <controls:GoogleMapView
             Grid.Row="3"
             InitialCenter="{Binding FallbackCenter}"
             SelectedPlace="{Binding FallbackPlace}"
+            Placement="{Binding FallbackGooglePlacement}"
+            MapLayer="{Binding GoogleMapLayer}"
             IsVisible="{Binding ShowFallbackMap}" />
 
         <controls:MapHostView
             Grid.Row="3"
+            GooglePlacement="{Binding DisplayGooglePlacement}"
+            GoogleMapLayer="{Binding GoogleMapLayer}"
             Place="{Binding DisplayPlace}"
             IsVisible="{Binding HasRenderedPlace}" />
 

@@ -70,6 +70,8 @@ namespace TravelApp
             // Register coordinate conversion and AMap rendering support (Live Map Search)
             builder.Services.AddSingleton<IGcj02CoverageRegion, RectangleGcj02CoverageRegion>();
             builder.Services.AddSingleton<ICoordinateConversionService, CoordinateConversionService>();
+            // Google Maps layer placement (Road/Hybrid: original; Satellite: GCJ-02 → WGS-84 for mainland China).
+            builder.Services.AddSingleton<IGoogleMapPlacementService, GoogleMapPlacementService>();
             builder.Services.AddSingleton<IMapPrivacyConsentService, MapPrivacyConsentService>();
             builder.Services.AddSingleton<IAMapAvailability, AMapAvailability>();
 

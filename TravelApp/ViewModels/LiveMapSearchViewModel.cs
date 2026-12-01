@@ -17,14 +17,20 @@ namespace TravelApp.ViewModels
         private const string AMapConsentPendingStatus = "The AMap map needs your permission. Showing Google Maps.";
         private const string AMapConvertedPinNotice =
             "AMap map display only: the pin is approximate, converted from Google's WGS-84 coordinates to GCJ-02 (conversion not independently verified).";
+        private const string AMapGooglePlacesGcj02Notice =
+            "AMap map display only: the Google Places coordinate is shown unchanged, treated as GCJ-02 for mainland China.";
 
         private readonly IDestinationSearchService _destinationSearchService;
         private readonly IMapProviderResolver _mapProviderResolver;
         private readonly IAMapAvailability _aMapAvailability;
         private readonly IMapPrivacyConsentService _mapPrivacyConsent;
         private readonly ICoordinateConversionService _coordinateConversion;
+        private readonly IGoogleMapPlacementService _googleMapPlacement;
 
         private CancellationTokenSource? _searchCts;
+        private GoogleMapLayer _googleMapLayer = GoogleMapLayer.Road;
+        private GoogleMapPlacement? _displayGooglePlacement;
+        private GoogleMapPlacement? _fallbackGooglePlacement;
 
         private string _query = string.Empty;
         private string _status = string.Empty;
@@ -126,6 +132,8 @@ namespace TravelApp.ViewModels
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(HasRenderedPlace));
                 OnPropertyChanged(nameof(ShowFallbackMap));
+                OnPropertyChanged(nameof(GoogleLayerText));
+                RefreshLayerCommands();
             }
         }
 
@@ -149,10 +157,79 @@ namespace TravelApp.ViewModels
 
         public GeoCoordinate? FallbackCenter => FallbackPlace?.Location;
 
+        /// <summary>
+        /// Google Maps base layer for every Google map on the page. Road by default. Changing it
+        /// never repeats the search and never changes the selected result.
+        /// </summary>
+        public GoogleMapLayer GoogleMapLayer
+        {
+            get => _googleMapLayer;
+            private set
+            {
+                if (_googleMapLayer == value)
+                    return;
+
+                _googleMapLayer = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(GoogleLayerText));
+                RefreshLayerCommands();
+            }
+        }
+
+        /// <summary>Layer placement for the Google map in MapHostView; null for other providers.</summary>
+        public GoogleMapPlacement? DisplayGooglePlacement
+        {
+            get => _displayGooglePlacement;
+            private set
+            {
+                if (_displayGooglePlacement == value)
+                    return;
+
+                _displayGooglePlacement = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(GoogleLayerText));
+            }
+        }
+
+        /// <summary>Layer placement for the fallback Google map; null when it shows no pin.</summary>
+        public GoogleMapPlacement? FallbackGooglePlacement
+        {
+            get => _fallbackGooglePlacement;
+            private set
+            {
+                if (_fallbackGooglePlacement == value)
+                    return;
+
+                _fallbackGooglePlacement = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(GoogleLayerText));
+            }
+        }
+
+        /// <summary>Current Google layer and, where relevant, how the pin was placed on it.</summary>
+        public string GoogleLayerText
+        {
+            get
+            {
+                if (!IsGoogleMapActive)
+                    return string.Empty;
+
+                var placement = _displayGooglePlacement ?? _fallbackGooglePlacement;
+
+                var notice = placement?.GetNotice(_googleMapLayer);
+                return notice == null
+                    ? $"Google layer: {_googleMapLayer}"
+                    : $"Google layer: {_googleMapLayer}. {notice}";
+            }
+        }
+
         public ICommand SearchCommand { get; }
         public Command ShowGoogleCommand { get; }
         public Command ShowNaverCommand { get; }
         public Command ShowAMapCommand { get; }
+        public Command ShowRoadLayerCommand { get; }
+        public Command ShowSatelliteLayerCommand { get; }
+        public Command ShowHybridLayerCommand { get; }
 
         // Search source: IDestinationSearchService (RoutedDestinationSearchService) runs Google Places
         // discovery first and then the destination country's local search; each result records its
@@ -162,13 +239,15 @@ namespace TravelApp.ViewModels
             IMapProviderResolver mapProviderResolver,
             IAMapAvailability aMapAvailability,
             IMapPrivacyConsentService mapPrivacyConsent,
-            ICoordinateConversionService coordinateConversion)
+            ICoordinateConversionService coordinateConversion,
+            IGoogleMapPlacementService googleMapPlacement)
         {
             _destinationSearchService = destinationSearchService;
             _mapProviderResolver = mapProviderResolver;
             _aMapAvailability = aMapAvailability;
             _mapPrivacyConsent = mapPrivacyConsent;
             _coordinateConversion = coordinateConversion;
+            _googleMapPlacement = googleMapPlacement;
 
             SearchCommand = new Command(async () => await PerformSearchAsync());
             ShowGoogleCommand = new Command(
@@ -180,6 +259,76 @@ namespace TravelApp.ViewModels
             ShowAMapCommand = new Command(
                 async () => await ShowAMapAsync(userInitiated: true),
                 () => CanSwitchTo(MapProviderType.AMap));
+            ShowRoadLayerCommand = new Command(
+                () => GoogleMapLayer = GoogleMapLayer.Road,
+                () => CanSelectLayer(GoogleMapLayer.Road));
+            ShowSatelliteLayerCommand = new Command(
+                () => GoogleMapLayer = GoogleMapLayer.Satellite,
+                () => CanSelectLayer(GoogleMapLayer.Satellite));
+            ShowHybridLayerCommand = new Command(
+                () => GoogleMapLayer = GoogleMapLayer.Hybrid,
+                () => CanSelectLayer(GoogleMapLayer.Hybrid));
+        }
+
+        /// <summary>
+        /// True while a Google map is the visible map: Google rendered in MapHostView, or the fallback
+        /// Google map (shown whenever MapHostView has no place). False while AMap or NAVER is shown.
+        /// </summary>
+        private bool IsGoogleMapActive =>
+            _displayPlace == null || _renderedProvider == MapProviderType.Google;
+
+        // Layer buttons: enabled only while Google Maps is active; the selected layer itself is kept
+        // (on AMap/NAVER, across searches and provider switches) and applies when Google is shown again.
+        private bool CanSelectLayer(GoogleMapLayer layer) =>
+            IsGoogleMapActive && _googleMapLayer != layer;
+
+        /// <summary>
+        /// Provider whose map is currently visible: the rendered provider in MapHostView, or Google when
+        /// the fallback Google map is shown. Used only for the selected look of the provider buttons.
+        /// </summary>
+        private MapProviderType? VisibleMapProvider =>
+            _displayPlace == null ? MapProviderType.Google : _renderedProvider;
+
+        // Visual state of the six map buttons (presentation only). Selected wins; otherwise the state
+        // mirrors the existing command enablement. Commands, enablement and selection are unchanged.
+        public MapButtonVisualState GoogleButtonState =>
+            ButtonState(VisibleMapProvider == MapProviderType.Google, ShowGoogleCommand);
+        public MapButtonVisualState NaverButtonState =>
+            ButtonState(VisibleMapProvider == MapProviderType.Naver, ShowNaverCommand);
+        public MapButtonVisualState AMapButtonState =>
+            ButtonState(VisibleMapProvider == MapProviderType.AMap, ShowAMapCommand);
+
+        // A layer is shown as selected only while a Google map is visible; on AMap/NAVER the retained
+        // layer is kept but its button is shown as disabled, like the other layer buttons.
+        public MapButtonVisualState RoadButtonState =>
+            ButtonState(IsGoogleMapActive && _googleMapLayer == GoogleMapLayer.Road, ShowRoadLayerCommand);
+        public MapButtonVisualState SatelliteButtonState =>
+            ButtonState(IsGoogleMapActive && _googleMapLayer == GoogleMapLayer.Satellite, ShowSatelliteLayerCommand);
+        public MapButtonVisualState HybridButtonState =>
+            ButtonState(IsGoogleMapActive && _googleMapLayer == GoogleMapLayer.Hybrid, ShowHybridLayerCommand);
+
+        private static MapButtonVisualState ButtonState(bool selected, ICommand command) =>
+            selected ? MapButtonVisualState.Selected
+            : command.CanExecute(null) ? MapButtonVisualState.Available
+            : MapButtonVisualState.Disabled;
+
+        private void RaiseMapButtonStates()
+        {
+            OnPropertyChanged(nameof(GoogleButtonState));
+            OnPropertyChanged(nameof(NaverButtonState));
+            OnPropertyChanged(nameof(AMapButtonState));
+            OnPropertyChanged(nameof(RoadButtonState));
+            OnPropertyChanged(nameof(SatelliteButtonState));
+            OnPropertyChanged(nameof(HybridButtonState));
+        }
+
+        private void RefreshLayerCommands()
+        {
+            ShowRoadLayerCommand.ChangeCanExecute();
+            ShowSatelliteLayerCommand.ChangeCanExecute();
+            ShowHybridLayerCommand.ChangeCanExecute();
+            // After the enablement updates, so the visual states read the current CanExecute values.
+            RaiseMapButtonStates();
         }
 
         private async Task PerformSearchAsync()
@@ -454,7 +603,10 @@ namespace TravelApp.ViewModels
             }
 
             _renderedProvider = provider;
+            FallbackGooglePlacement = null;
             FallbackPlace = null;
+            // Placement first, so MapHostView finds it when the new map control is created.
+            DisplayGooglePlacement = provider == MapProviderType.Google ? _googleMapPlacement.Create(display) : null;
             DisplayPlace = display;
             Status = problem == null ? $"Found: {place.Name}" : $"Found: {place.Name}. {problem}";
 
@@ -462,18 +614,6 @@ namespace TravelApp.ViewModels
             RefreshSwitchCommands();
             return true;
         }
-
-        /// <summary>
-        /// Display datum a map is documented to expect. Only datums established from provider
-        /// documentation are listed; anything else is null and is never converted to.
-        /// </summary>
-        private static CoordinateSystem? GetEstablishedDisplayDatum(MapProviderType provider) => provider switch
-        {
-            // Google Maps Platform documents LatLng as WGS-84.
-            MapProviderType.Google => CoordinateSystem.Wgs84,
-            // NAVER Maps and the AMap Overseas Android SDK: display datum not yet verified.
-            _ => null
-        };
 
         /// <summary>
         /// Prepares a copy of <paramref name="place"/> for display on <paramref name="provider"/>.
@@ -499,13 +639,27 @@ namespace TravelApp.ViewModels
 
             // Keeps Location and CoordinateSystem.
             var copy = CopyForProvider(place, provider);
-            var target = GetEstablishedDisplayDatum(provider);
+
+            if (provider == MapProviderType.Google)
+            {
+                // Google Maps: the copy keeps its source coordinate and datum. The layer-specific pin
+                // (original GCJ-02 on Road/Hybrid, converted WGS-84 on Satellite, unchanged for every
+                // WGS-84 place) is chosen by IGoogleMapPlacementService, not here.
+                display = copy;
+                return true;
+            }
 
             if (provider == MapProviderType.AMap && copy.CoordinateSystem == CoordinateSystem.Gcj02)
             {
-                // AMap-native coordinates (AMap PoiSearch results) on AMap's own map: used directly,
-                // without conversion. The AMap control positions the camera and draws the marker.
+                // GCJ-02 coordinates on AMap's own map: used directly, without conversion. These are
+                // AMap PoiSearch results, or mainland-China Google Places results, which are treated
+                // as GCJ-02 (GooglePlacesCoordinatePolicy). The AMap control draws the marker.
                 display = copy;
+                if (copy.SearchSource == MapProviderType.Google)
+                {
+                    problem = AMapGooglePlacesGcj02Notice;
+                }
+
                 return true;
             }
 
@@ -528,48 +682,25 @@ namespace TravelApp.ViewModels
                 return true;
             }
 
-            if (target == null)
+            if (provider == MapProviderType.Naver)
             {
-                if (provider == MapProviderType.Naver)
+                // Preserve the existing NAVER behaviour for WGS-84 (Google Places) results.
+                // Other datums are not converted until NAVER's coordinate requirement is verified.
+                if (copy.CoordinateSystem != CoordinateSystem.Wgs84)
                 {
-                    // Preserve the existing NAVER behaviour for WGS-84 (Google Places) results.
-                    // Other datums are not converted until NAVER's coordinate requirement is verified.
-                    if (copy.CoordinateSystem != CoordinateSystem.Wgs84)
-                    {
-                        problem = $"Cannot show {place.Name} on NAVER Maps: {copy.CoordinateSystem} coordinates are not supported yet.";
-                        return false;
-                    }
-
-                    display = copy;
-                    return true;
+                    problem = $"Cannot show {place.Name} on NAVER Maps: {copy.CoordinateSystem} coordinates are not supported yet.";
+                    return false;
                 }
 
-                // AMap: no conversion; source coordinate and datum preserved. The AMap control
-                // neither draws a marker nor positions the camera until the datum is verified.
-                display = copy;
-                problem = "Location marker temporarily unavailable on AMap pending coordinate verification.";
-                return true;
-            }
-
-            if (copy.CoordinateSystem == target)
-            {
                 display = copy;
                 return true;
             }
 
-            // Source and target datums are both established and differ: convert.
-            var result = target == CoordinateSystem.Gcj02
-                ? _coordinateConversion.ConvertWgs84ToGcj02(copy)
-                : _coordinateConversion.ConvertGcj02ToWgs84(copy);
-
-            if (result.IsSuccess && result.ConvertedPlace != null)
-            {
-                display = result.ConvertedPlace;
-                return true;
-            }
-
-            problem = $"Cannot show {place.Name} on {provider}: coordinate conversion {result.Status}.";
-            return false;
+            // AMap: no conversion; source coordinate and datum preserved. The AMap control
+            // neither draws a marker nor positions the camera until the datum is verified.
+            display = copy;
+            problem = "Location marker temporarily unavailable on AMap pending coordinate verification.";
+            return true;
         }
 
         /// <summary>
@@ -593,10 +724,13 @@ namespace TravelApp.ViewModels
         private void ShowFallback(MapPlace? place)
         {
             _renderedProvider = null;
+            DisplayGooglePlacement = null;
             DisplayPlace = null;
+            FallbackGooglePlacement = place == null ? null : _googleMapPlacement.Create(place);
             FallbackPlace = place;
 
             OnPropertyChanged(nameof(RendererText));
+            RaiseMapButtonStates();
         }
 
         private bool CanSwitchTo(MapProviderType provider)
@@ -627,6 +761,7 @@ namespace TravelApp.ViewModels
             ShowGoogleCommand.ChangeCanExecute();
             ShowNaverCommand.ChangeCanExecute();
             ShowAMapCommand.ChangeCanExecute();
+            RefreshLayerCommands();
         }
 
         // Providers MapHostView can currently render (see Controls/MapHostView.cs).
