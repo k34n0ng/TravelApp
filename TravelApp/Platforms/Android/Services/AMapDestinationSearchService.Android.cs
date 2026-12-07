@@ -86,6 +86,8 @@ public sealed partial class AMapDestinationSearchService
         catch (AMapException ex)
         {
             Debug.WriteLine($"AMapDestinationSearchService: AMap error {ex.ErrorCode}: {ex.ErrorMessage}");
+            // TEMPORARY (AMap full-capability test): Debug output is not in Release builds; log to logcat.
+            global::Android.Util.Log.Warn("MerbyteAMapTest", $"Live Map Search POI ({language}) | AMap error {ex.ErrorCode}: {ex.ErrorMessage}");
             throw new DestinationSearchException($"AMap search failed (error {ex.ErrorCode}: {ex.ErrorMessage}).");
         }
         catch (Java.Lang.Exception ex)

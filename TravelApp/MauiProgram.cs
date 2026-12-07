@@ -74,15 +74,19 @@ namespace TravelApp
             builder.Services.AddSingleton<IGoogleMapPlacementService, GoogleMapPlacementService>();
             builder.Services.AddSingleton<IMapPrivacyConsentService, MapPrivacyConsentService>();
             builder.Services.AddSingleton<IAMapAvailability, AMapAvailability>();
+            // TEMPORARY (AMap full-capability test branch): AMap search SDK feature tests.
+            builder.Services.AddSingleton<IAMapFeatureTestService, AMapFeatureTestService>();
 
             // Register ViewModels
 	    builder.Services.AddTransient<MapSearchDemoViewModel>();
             builder.Services.AddTransient<LiveMapSearchViewModel>();
+            builder.Services.AddTransient<AMapFeatureTestViewModel>();
 
             // Register Pages
             builder.Services.AddTransient<MainPage>();
             builder.Services.AddTransient<MapSearchDemoPage>();
             builder.Services.AddTransient<LiveMapSearchPage>();
+            builder.Services.AddTransient<AMapFeatureTestPage>();
 
             return builder.Build();
         }

@@ -126,6 +126,8 @@
                         controls:MapButtonState.State="{Binding NaverButtonState}" />
                 <Button Text="AMap" Command="{Binding ShowAMapCommand}" Style="{StaticResource MapButtonStyle}"
                         controls:MapButtonState.State="{Binding AMapButtonState}" />
+                <!-- TEMPORARY (AMap full-capability test branch). -->
+                <Button Text="AMap tests" Command="{Binding OpenAMapTestsCommand}" FontSize="12" Padding="10,10" />
             </HorizontalStackLayout>
             <!-- Google Maps layer; applies to Google maps only and never repeats the search. -->
             <HorizontalStackLayout Spacing="8">

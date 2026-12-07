@@ -231,6 +231,10 @@ namespace TravelApp.ViewModels
         public Command ShowSatelliteLayerCommand { get; }
         public Command ShowHybridLayerCommand { get; }
 
+        /// <summary>TEMPORARY (AMap full-capability test branch): opens the AMap feature test page.</summary>
+        public Command OpenAMapTestsCommand { get; } =
+            new(async () => await Shell.Current.GoToAsync("AMapFeatureTestPage"));
+
         // Search source: IDestinationSearchService (RoutedDestinationSearchService) runs Google Places
         // discovery first and then the destination country's local search; each result records its
         // actual source in MapPlace.SearchSource.

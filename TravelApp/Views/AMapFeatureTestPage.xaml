@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- TEMPORARY (AMap full-capability test branch): AMap search SDK feature tests. -->
+<ContentPage
+    x:Class="TravelApp.Views.AMapFeatureTestPage"
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    xmlns:models="clr-namespace:TravelApp.Models"
+    xmlns:viewmodels="clr-namespace:TravelApp.ViewModels"
+    x:DataType="viewmodels:AMapFeatureTestViewModel"
+    Title="AMap Feature Tests">
+
+    <Grid Padding="20" RowSpacing="8" RowDefinitions="Auto,Auto,*">
+
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Button Grid.Column="0" Text="Run all" Command="{Binding RunAllCommand}" />
+            <ActivityIndicator
+                Grid.Column="1"
+                IsRunning="{Binding IsBusy}"
+                HeightRequest="20"
+                WidthRequest="20"
+                VerticalOptions="Center" />
+        </Grid>
+
+        <Label Grid.Row="1" Text="{Binding Status}" />
+
+        <CollectionView Grid.Row="2" ItemsSource="{Binding Results}" SelectionMode="None">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="models:AMapFeatureTestResult">
+                    <VerticalStackLayout Padding="0,6" Spacing="2">
+                        <Label Text="{Binding Feature}" FontAttributes="Bold" />
+                        <Label FontSize="13">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="{Binding OutcomeText}" FontAttributes="Bold" />
+                                    <Span Text=" · " />
+                                    <Span Text="{Binding DurationText}" />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                        <Label Text="{Binding Detail}" FontSize="12" />
+                    </VerticalStackLayout>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
+</ContentPage>
